@@ -59,7 +59,7 @@ setApproverPassword("");
     const matchedUnit = found.units.find((unit) => unit.barcode?.toLocaleLowerCase() === value);
     setUnitName(matchedUnit?.unitName ?? found.baseUnit);
     setProductSearch("");
-  }
+  }, [products]);
   const [unitName, setUnitName] = useState(selected?.baseUnit ?? "piece");
   const selectedUnit = selected?.units.find((u) => u.unitName === unitName);
   const factor = Number(selectedUnit?.baseQuantity ?? 1);
