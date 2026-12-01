@@ -91,7 +91,19 @@ const [approverPassword, setApproverPassword] = useState("");
   const paid = payments.reduce((sum, item) => sum + Math.max(0, Number(item.amount) || 0), 0);
   const due = Math.max(0, total - paid);
 
-  const quickProducts = useMemo(() => [...products].filter((product) => (product.popularRank ?? 0) > 0).sort((a, b) => (a.popularRank ?? 999) - (b.popularRank ?? 999)).slice(0, 6), [products]);\n\n  function quickAdd(product: Product) {\n    const unitPrice = Number(saleType === "retail" ? product.retailPrice : product.wholesalePrice);\n    if (unitPrice <= 0) return;\n    setCart((current) => {\n      const index = current.findIndex((line) => line.productId === product.id && line.unitName === product.baseUnit && line.unitPrice === unitPrice);\n      if (index >= 0) return current.map((line, i) => i === index ? { ...line, quantity: line.quantity + 1, baseQuantity: line.baseQuantity + 1 } : line);\n      return [...current, { productId: product.id, productName: product.name, unitName: product.baseUnit, quantity: 1, unitPrice, baseQuantity: 1 }];\n    });\n  }\n\n  function addLine() {
+  const quickProducts = useMemo(() => [...products].filter((product) => (product.popularRank ?? 0) > 0).sort((a, b) => (a.popularRank ?? 999) - (b.popularRank ?? 999)).slice(0, 6), [products]);
+
+  function quickAdd(product: Product) {
+    const unitPrice = Number(saleType === "retail" ? product.retailPrice : product.wholesalePrice);
+    if (unitPrice <= 0) return;
+    setCart((current) => {
+      const index = current.findIndex((line) => line.productId === product.id && line.unitName === product.baseUnit && line.unitPrice === unitPrice);
+      if (index >= 0) return current.map((line, i) => i === index ? { ...line, quantity: line.quantity + 1, baseQuantity: line.baseQuantity + 1 } : line);
+      return [...current, { productId: product.id, productName: product.name, unitName: product.baseUnit, quantity: 1, unitPrice, baseQuantity: 1 }];
+    });
+  }
+
+  function addLine() {
     if (!selected || Number(quantity) <= 0 || price <= 0) return;
     const qty = Number(quantity);
     const existingIndex = cart.findIndex((line) => line.productId === selected.id && line.unitName === unitName && line.unitPrice === price);
