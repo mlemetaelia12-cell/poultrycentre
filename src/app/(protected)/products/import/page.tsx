@@ -9,7 +9,7 @@ import { PageHeader } from "@/components/page-header";
 import { BulkProductImport } from "@/components/bulk-product-import";
 
 export default async function ProductImportPage() {
-  const actor = await requirePermission("products:write", true);
+  await requirePermission("products:write", true);
   const locale = await getLocale();
   const sw = locale === "sw";
   const db = getDb();
