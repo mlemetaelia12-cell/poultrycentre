@@ -57,7 +57,7 @@ export default async function DashboardPage() {
 
     <div className="grid gap-5 xl:grid-cols-[1.5fr_1fr]">
       <section className="card p-4 sm:p-5">
-        <div className="mb-5 flex items-center justify-between gap-3"><div><h2 className="section-title">{sw ? "Mwenendo wa mauzo" : "Sales trend"}</h2><p className="section-subtitle">{sw ? "Mauzo ya siku 7 zilizopita." : "Sales across the last 7 days."}</p></div><ChartNoAxesCombined className="text-forest-700" size={20}/></div>
+        <div className="mb-5 flex items-center justify-between gap-3"><div><h2 className="section-title">{sw ? "Mwenendo wa mauzo" : "Sales trend"}</h2><p className="section-subtitle">{sw ? "Mauzo ya siku 7 zilizopita." : "Sales across the last 7 days."}</p></div><BarChart3 className="text-forest-700" size={20}/></div>
         <div className="flex h-44 items-end gap-2 border-b border-slate-100 pb-2">
           {data.chart.map((day) => <div key={day.day} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2">
             <div className="flex h-full w-full items-end"><div title={money(day.sales)} className="w-full rounded-t-md bg-forest-600 transition-all" style={{ height: `${Math.max(day.sales > 0 ? 5 : 0, day.sales / maxSales * 100)}%` }}/></div>
