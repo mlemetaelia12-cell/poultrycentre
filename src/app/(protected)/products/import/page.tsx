@@ -9,7 +9,9 @@ import { PageHeader } from "@/components/page-header";
 import { BulkProductImport } from "@/components/bulk-product-import";
 
 export default async function ProductImportPage() {
-  await requirePermission("products:write", true);
+  // Allow authorized product managers to view and prepare an import on mobile.
+  // The server action still requires full access before writing any stock or products.
+  await requirePermission("products:write");
   const locale = await getLocale();
   const sw = locale === "sw";
   const db = getDb();
