@@ -1,6 +1,6 @@
 import Link from "next/link";
 import {
-  AlertTriangle, ArrowUpRight, CalendarClock, ChartNoAxesCombined,
+  AlertTriangle, ArrowUpRight, CalendarClock, BarChart3,
   Coins, Package, ReceiptText, ShoppingCart, TrendingUp, Wallet,
 } from "lucide-react";
 import { getDashboardData } from "@/lib/dashboard-data";
