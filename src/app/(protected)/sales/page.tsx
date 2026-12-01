@@ -1,7 +1,7 @@
-﻿import { and, desc, eq } from "drizzle-orm";
+﻿import { and, desc, eq, gte, sql } from "drizzle-orm";
 import Link from "next/link";
 import { getDb } from "@/db";
-import { customers, products, sales, unitConversions, draftOrders, draftOrderItems } from "@/db/schema";
+import { customers, products, sales, saleItems, unitConversions, draftOrders, draftOrderItems } from "@/db/schema";
 import { PageHeader } from "@/components/page-header";
 import { PosForm } from "@/components/pos-form";
 import { dateTime, money } from "@/lib/format";
@@ -12,11 +12,13 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
   const db = getDb();
   const actor = await requireUser();
   const locale = await getLocale();
-  const [productRows, conversionRows, customerRows, saleRows] = await Promise.all([
+  const popularSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const [productRows, conversionRows, customerRows, saleRows, popularRows] = await Promise.all([
     db.select().from(products).where(eq(products.active, true)).orderBy(products.name),
     db.select().from(unitConversions),
     db.select({ id: customers.id, name: customers.name, phone: customers.phone, creditLimit: customers.creditLimit }).from(customers).where(eq(customers.active, true)).orderBy(customers.name),
     db.select({ sale: sales, customer: customers.name }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id)).where(actor.role === "cashier" ? eq(sales.createdBy, actor.id) : undefined).orderBy(desc(sales.createdAt)).limit(5),
+    db.select({ productId: saleItems.productId, units: sql<string>`SUM(${saleItems.baseQuantity})` }).from(saleItems).innerJoin(sales, eq(sales.id, saleItems.saleId)).where(and(gte(sales.createdAt, popularSince), sql`${sales.status} <> 'void'`)).groupBy(saleItems.productId).orderBy(desc(sql`SUM(${saleItems.baseQuantity})`)).limit(6),
   ]);
   const { draftId } = await searchParams;
   const validDraftId = draftId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(draftId)
@@ -53,8 +55,9 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
       baseQuantity: Number(item.baseQuantity),
     })),
   } : undefined;
-  const productsForPos = productRows.map((product) => ({
-    id: product.id, sku: product.sku, barcode: product.barcode, name: product.name, baseUnit: product.baseUnit, retailPrice: product.retailPrice,
+  const popularity = new Map<string, number>(popularRows.map((row, index) => [row.productId, index + 1] as const));
+  const productsForPos = [...productRows].sort((a, b) => (popularity.get(a.id) ?? 999) - (popularity.get(b.id) ?? 999)).map((product) => ({
+    id: product.id, popularRank: popularity.get(product.id), sku: product.sku, barcode: product.barcode, name: product.name, baseUnit: product.baseUnit, retailPrice: product.retailPrice,
     wholesalePrice: product.wholesalePrice, minimumPrice: product.minimumPrice,
     units: conversionRows.filter((row) => row.productId === product.id).map((row) => ({ unitName: row.unitName, barcode: row.barcode, baseQuantity: row.baseQuantity, retailPrice: row.retailPrice, wholesalePrice: row.wholesalePrice })),
   }));

@@ -20,6 +20,8 @@ export function hasPermission(role: Role, permission: Permission): boolean {
 }
 
 export function canAccessPath(role: Role, pathname: string): boolean {
+  if (pathname === "/search" || pathname.startsWith("/search/")) return true;
+  if (pathname === "/business-readiness" || pathname.startsWith("/business-readiness/")) return role === "owner" || role === "manager";
   if (pathname === "/exchanges" || pathname.startsWith("/exchanges/")) return role === "owner" || role === "manager";
   const rules: Array<[string, Permission]> = [
     ["/dashboard", "dashboard:read"], ["/daily-report", "reports:read"], ["/products", "products:read"], ["/categories", "settings:write"], ["/inventory", "inventory:read"],

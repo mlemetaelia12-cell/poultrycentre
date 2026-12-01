@@ -1,14 +1,15 @@
 ﻿"use client";
 
-import { useActionState, useEffect, useMemo, useState } from "react";
+import { useActionState, useCallback, useEffect, useMemo, useState } from "react";
 import type { ActionState } from "@/lib/actions";
 import { createSaleAction, saveDraftOrderAction } from "@/lib/actions";
 import { money } from "@/lib/format";
 import type { Locale } from "@/i18n/messages";
 import { t } from "@/i18n/messages";
+import { BarcodeCameraScanner } from "@/components/barcode-camera-scanner";
 
 type Unit = { unitName: string; barcode: string | null; baseQuantity: string; retailPrice: string | null; wholesalePrice: string | null };
-type Product = { id: string; sku: string; barcode: string | null; name: string; baseUnit: string; retailPrice: string; wholesalePrice: string; minimumPrice: string; units: Unit[] };
+type Product = { id: string; sku: string; barcode: string | null; name: string; baseUnit: string; retailPrice: string; wholesalePrice: string; minimumPrice: string; popularRank?: number; units: Unit[] };
 type Customer = { id: string; name: string; phone: string | null; creditLimit: string };
 type CartLine = { productId: string; productName: string; unitName: string; quantity: number; unitPrice: number; baseQuantity: number };
 type Payment = { method: string; amount: string; reference: string };
@@ -49,7 +50,7 @@ setApproverPassword("");
     return products.filter((product) => [product.name, product.sku, product.barcode ?? "", ...product.units.map((unit) => unit.barcode ?? "")].some((value) => value.toLocaleLowerCase().includes(query)));
   }, [productSearch, products]);
   const selected = products.find((p) => p.id === productId);
-  function selectScannedProduct(query: string) {
+  const selectScannedProduct = useCallback((query: string) => {
     const value = query.trim().toLocaleLowerCase();
     if (!value) return;
     const found = products.find((product) => product.name.toLocaleLowerCase() === value || product.barcode?.toLocaleLowerCase() === value || product.sku.toLocaleLowerCase() === value || product.units.some((unit) => unit.barcode?.toLocaleLowerCase() === value));
@@ -58,7 +59,7 @@ setApproverPassword("");
     const matchedUnit = found.units.find((unit) => unit.barcode?.toLocaleLowerCase() === value);
     setUnitName(matchedUnit?.unitName ?? found.baseUnit);
     setProductSearch("");
-  }
+  }, [products]);
   const [unitName, setUnitName] = useState(selected?.baseUnit ?? "piece");
   const selectedUnit = selected?.units.find((u) => u.unitName === unitName);
   const factor = Number(selectedUnit?.baseQuantity ?? 1);
@@ -90,6 +91,18 @@ const [approverPassword, setApproverPassword] = useState("");
   const paid = payments.reduce((sum, item) => sum + Math.max(0, Number(item.amount) || 0), 0);
   const due = Math.max(0, total - paid);
 
+  const quickProducts = useMemo(() => [...products].filter((product) => (product.popularRank ?? 0) > 0).sort((a, b) => (a.popularRank ?? 999) - (b.popularRank ?? 999)).slice(0, 6), [products]);
+
+  function quickAdd(product: Product) {
+    const unitPrice = Number(saleType === "retail" ? product.retailPrice : product.wholesalePrice);
+    if (unitPrice <= 0) return;
+    setCart((current) => {
+      const index = current.findIndex((line) => line.productId === product.id && line.unitName === product.baseUnit && line.unitPrice === unitPrice);
+      if (index >= 0) return current.map((line, i) => i === index ? { ...line, quantity: line.quantity + 1, baseQuantity: line.baseQuantity + 1 } : line);
+      return [...current, { productId: product.id, productName: product.name, unitName: product.baseUnit, quantity: 1, unitPrice, baseQuantity: 1 }];
+    });
+  }
+
   function addLine() {
     if (!selected || Number(quantity) <= 0 || price <= 0) return;
     const qty = Number(quantity);
@@ -116,7 +129,7 @@ const [approverPassword, setApproverPassword] = useState("");
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="section-title">{sw ? "Tengeneza mauzo" : "Build sale"}</h2><p className="section-subtitle">{sw ? "Tafuta bidhaa au scan barcode, kisha ongeza kwenye oda." : "Find a product or scan its barcode, then add it to the order."}</p></div><div className="inline-flex rounded-xl bg-slate-100 p-1"><button type="button" onClick={() => changeSaleType("retail")} className={`rounded-lg px-4 py-2 text-xs font-semibold ${saleType === "retail" ? "bg-white text-forest-800 shadow-sm" : "text-slate-500"}`}>{sw ? "Bei ya rejareja" : "Retail"}</button><button type="button" onClick={() => changeSaleType("wholesale")} className={`rounded-lg px-4 py-2 text-xs font-semibold ${saleType === "wholesale" ? "bg-white text-forest-800 shadow-sm" : "text-slate-500"}`}>{sw ? "Bei ya jumla" : "Wholesale"}</button></div></div>
         <div className="card grid gap-3 p-4 sm:grid-cols-[2fr_1fr_1fr_auto] sm:items-end">
-          <div className="min-w-0"><label className="field-label" htmlFor="pos-product-search">{sw ? "Tafuta bidhaa au scan barcode/SKU *" : "Find product or scan barcode/SKU *"}</label><input id="pos-product-search" className="field mb-2" type="search" value={productSearch} onChange={(event) => setProductSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); selectScannedProduct(productSearch); } }} placeholder={sw ? "Andika jina, SKU au scan barcode" : "Type product, SKU or scan barcode"} /><select className="field" value={productId} onChange={(event) => { const next = products.find((item) => item.id === event.target.value); setProductId(event.target.value); setUnitName(next?.baseUnit ?? "piece"); setProductSearch(""); }}><option value="">{sw ? "Chagua bidhaa" : "Select product"}</option>{matchingProducts.map((product) => <option key={product.id} value={product.id}>{product.name} Â· {product.sku}</option>)}{!matchingProducts.length && <option value="" disabled>{sw ? "Hakuna bidhaa iliyopatikana" : "No matching product"}</option>}</select></div>
+          <div className="min-w-0"><label className="field-label" htmlFor="pos-product-search">{sw ? "Tafuta bidhaa au scan barcode/SKU *" : "Find product or scan barcode/SKU *"}</label><input id="pos-product-search" className="field mb-2" type="search" value={productSearch} onChange={(event) => setProductSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); selectScannedProduct(productSearch); } }} placeholder={sw ? "Andika jina, SKU au scan barcode" : "Type product, SKU or scan barcode"} /><BarcodeCameraScanner onDetected={selectScannedProduct} locale={locale} />{quickProducts.length > 0 && <div className="mt-3"><p className="mb-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">{sw ? "Bidhaa zinazouzwa mara nyingi" : "Frequently sold"}</p><div className="flex flex-wrap gap-2">{quickProducts.map((product) => <button key={product.id} type="button" onClick={() => quickAdd(product)} className="rounded-lg border border-forest-100 bg-forest-50 px-2.5 py-2 text-left text-[10px] font-semibold text-forest-800 hover:bg-forest-100"><span className="block max-w-28 truncate">{product.name}</span><span className="mt-0.5 block text-[9px] font-medium text-forest-700">{money(Number(saleType === "retail" ? product.retailPrice : product.wholesalePrice))}</span></button>)}</div></div>}<select className="field" value={productId} onChange={(event) => { const next = products.find((item) => item.id === event.target.value); setProductId(event.target.value); setUnitName(next?.baseUnit ?? "piece"); setProductSearch(""); }}><option value="">{sw ? "Chagua bidhaa" : "Select product"}</option>{matchingProducts.map((product) => <option key={product.id} value={product.id}>{product.name} Â· {product.sku}</option>)}{!matchingProducts.length && <option value="" disabled>{sw ? "Hakuna bidhaa iliyopatikana" : "No matching product"}</option>}</select></div>
           <div><label className="field-label">{sw ? "Kipimo" : "Unit"}</label><select className="field" value={unitName} onChange={(e) => setUnitName(e.target.value)} disabled={!selected}><option value={selected?.baseUnit}>{selected?.baseUnit}</option>{selected?.units.map((unit) => <option key={unit.unitName} value={unit.unitName}>{unit.unitName} ({unit.baseQuantity} base units)</option>)}</select></div>
           <div><label className="field-label">{sw ? "Idadi" : "Quantity"}</label><input className="field" type="number" min="0.001" step="0.001" value={quantity} onChange={(e) => setQuantity(e.target.value)} /></div>
           <button type="button" onClick={addLine} disabled={!selected || price <= 0} className="min-h-11 rounded-xl bg-forest-700 px-4 text-sm font-semibold text-white disabled:opacity-50">{sw ? "Ongeza bidhaa" : "Add item"}</button>
