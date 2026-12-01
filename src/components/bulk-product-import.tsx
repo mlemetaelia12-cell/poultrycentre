@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useActionState } from "react";
 import { Download, FileUp, AlertTriangle, CheckCircle2, LoaderCircle } from "lucide-react";
 import type { ActionState } from "@/lib/actions";
-import { importProductsAction } from "@/lib/actions";
+import { importProductsAction } from "@/lib/product-import-actions";
 import { excelDateToIso, readSpreadsheet } from "@/lib/spreadsheet-import";
 
 type Category = { id: string; name: string };
