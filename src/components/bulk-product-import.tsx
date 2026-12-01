@@ -29,7 +29,7 @@ export function BulkProductImport({ categories, existingSkus, existingBarcodes }
   const [errors, setErrors] = useState<string[]>([]);
   const [fileName, setFileName] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
-  const categoryMap = useMemo(() => new Map(categories.map((item) => [normalize(item.name), item.id])), [categories]);
+
   const duplicates = useMemo(() => {
     const skus = new Set<string>(), barcodes = new Set<string>(), found = new Set<number>();
     for (const row of rows) {
