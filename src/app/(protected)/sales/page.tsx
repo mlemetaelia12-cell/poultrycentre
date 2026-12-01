@@ -55,7 +55,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
       baseQuantity: Number(item.baseQuantity),
     })),
   } : undefined;
-  const popularity = new Map<string, number>(popularRows.map((row, index) => [row.productId, index + 1]));
+  const popularity = new Map<string, number>(popularRows.map((row, index) => [row.productId, index + 1] as const));
   const productsForPos = [...productRows].sort((a, b) => (popularity.get(a.id) ?? 999) - (popularity.get(b.id) ?? 999)).map((product) => ({
     id: product.id, popularRank: popularity.get(product.id), sku: product.sku, barcode: product.barcode, name: product.name, baseUnit: product.baseUnit, retailPrice: product.retailPrice,
     wholesalePrice: product.wholesalePrice, minimumPrice: product.minimumPrice,
