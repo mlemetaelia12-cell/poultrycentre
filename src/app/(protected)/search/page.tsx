@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, desc, ilike, or } from "drizzle-orm";
+import { and, desc, eq, ilike, or } from "drizzle-orm";
 import { Search, Package, Users, ReceiptText } from "lucide-react";
 import { getDb } from "@/db";
 import { customers, products, sales } from "@/db/schema";
@@ -20,7 +20,7 @@ export default async function GlobalSearchPage({ searchParams }: { searchParams:
   const [productRows, customerRows, saleRows] = query.length >= 2 ? await Promise.all([
     hasPermission(user.role, "products:read") ? db.select({ id: products.id, name: products.name, sku: products.sku, barcode: products.barcode, retailPrice: products.retailPrice }).from(products).where(or(ilike(products.name, pattern), ilike(products.sku, pattern), ilike(products.barcode, pattern))).orderBy(products.name).limit(8) : [],
     hasPermission(user.role, "customers:read") ? db.select({ id: customers.id, name: customers.name, phone: customers.phone }).from(customers).where(or(ilike(customers.name, pattern), ilike(customers.phone, pattern))).orderBy(customers.name).limit(8) : [],
-    hasPermission(user.role, "sales:read") ? db.select({ id: sales.id, receiptNumber: sales.receiptNumber, total: sales.total, status: sales.status, createdAt: sales.createdAt }).from(sales).where(ilike(sales.receiptNumber, pattern)).orderBy(desc(sales.createdAt)).limit(8) : [],
+    hasPermission(user.role, "sales:read") ? db.select({ id: sales.id, receiptNumber: sales.receiptNumber, total: sales.total, status: sales.status, createdAt: sales.createdAt }).from(sales).where(user.role === "cashier" ? and(ilike(sales.receiptNumber, pattern), eq(sales.createdBy, user.id)) : ilike(sales.receiptNumber, pattern)).orderBy(desc(sales.createdAt)).limit(8) : [],
   ]) : [[], [], []];
   const total = productRows.length + customerRows.length + saleRows.length;
 
