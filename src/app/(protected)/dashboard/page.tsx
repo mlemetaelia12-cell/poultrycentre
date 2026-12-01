@@ -18,13 +18,14 @@ export default async function DashboardPage() {
   const today = new Intl.DateTimeFormat(sw ? "sw-TZ" : "en-TZ", {
     dateStyle: "full", timeZone: "Africa/Dar_es_Salaam",
   }).format(new Date());
+  const overdueDebtCount = user.role === "stock_attendant" ? 0 : data.overdueDebts.length;
   const totalAlerts = data.lowStockProducts.length + data.expiryBatches.length +
-    data.expiredBatches.length + data.overdueDebts.length;
+    data.expiredBatches.length + overdueDebtCount;
   const maxSales = Math.max(1, ...data.chart.map((day) => day.sales));
   const insights = [
     data.expiredBatches.length ? (sw ? `Kuna batch ${data.expiredBatches.length} zilizo-expire zenye stock. Zikague kabla ya kuuza.` : `${data.expiredBatches.length} expired batches still have stock. Review them before selling.`) : null,
     data.lowStockProducts.length ? (sw ? `Bidhaa ${data.lowStockProducts.length} zimefika au ziko chini ya kiwango cha reorder.` : `${data.lowStockProducts.length} products are at or below their reorder level.`) : null,
-    data.overdueDebts.length ? (sw ? `Kuna madeni ${data.overdueDebts.length} yaliyochelewa kulipwa.` : `${data.overdueDebts.length} customer balances are overdue.`) : null,
+    overdueDebtCount ? (sw ? `Kuna madeni ${data.overdueDebts.length} yaliyochelewa kulipwa.` : `${data.overdueDebts.length} customer balances are overdue.`) : null,
     !totalAlerts ? (sw ? "Hakuna tahadhari muhimu kwa sasa. Endelea kufuatilia biashara." : "No critical alerts right now. Keep monitoring business activity.") : null,
   ].filter(Boolean) as string[];
 
@@ -56,7 +57,7 @@ export default async function DashboardPage() {
     </section>}
 
     <div className="grid gap-5 xl:grid-cols-[1.5fr_1fr]">
-      <section className="card p-4 sm:p-5">
+      {data.showSales && <section className="card p-4 sm:p-5">
         <div className="mb-5 flex items-center justify-between gap-3"><div><h2 className="section-title">{sw ? "Mwenendo wa mauzo" : "Sales trend"}</h2><p className="section-subtitle">{sw ? "Mauzo ya siku 7 zilizopita." : "Sales across the last 7 days."}</p></div><BarChart3 className="text-forest-700" size={20}/></div>
         <div className="flex h-44 items-end gap-2 border-b border-slate-100 pb-2">
           {data.chart.map((day) => <div key={day.day} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2">
@@ -65,7 +66,7 @@ export default async function DashboardPage() {
           </div>)}
         </div>
         <p className="mt-3 text-[11px] text-slate-500">{sw ? "Gusa au elekeza juu ya nguzo kuona mauzo ya siku." : "Hover over a bar to inspect that day's sales."}</p>
-      </section>
+      </section>}
 
       <section className="card p-4 sm:p-5">
         <div className="mb-4 flex items-center justify-between"><div><h2 className="section-title">{sw ? "Smart business alerts" : "Smart business alerts"}</h2><p className="section-subtitle">{sw ? "Mambo yanayohitaji uangalizi." : "Items that may need your attention."}</p></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${totalAlerts ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>{totalAlerts} {sw ? "tahadhari" : "alerts"}</span></div>
@@ -73,17 +74,17 @@ export default async function DashboardPage() {
           {data.expiredBatches.length > 0 && <Link href="/inventory" className="flex items-start gap-3 rounded-xl border border-red-100 bg-red-50/70 p-3"><AlertTriangle size={17} className="mt-0.5 shrink-0 text-red-600"/><span className="min-w-0"><strong className="block text-xs text-red-800">{data.expiredBatches.length} {sw ? "batch zilizo-expire" : "expired batches"}</strong><span className="text-[11px] text-red-700">{sw ? "Kagua stock iliyo-expire." : "Review expired stock immediately."}</span></span></Link>}
           {data.lowStockProducts.length > 0 && <Link href="/products" className="flex items-start gap-3 rounded-xl border border-amber-100 bg-amber-50/70 p-3"><Package size={17} className="mt-0.5 shrink-0 text-amber-700"/><span className="min-w-0"><strong className="block text-xs text-amber-900">{data.lowStockProducts.length} {sw ? "bidhaa stock ndogo" : "low-stock products"}</strong><span className="text-[11px] text-amber-800">{sw ? "Panga manunuzi kabla stock haijaisha." : "Plan replenishment before stock runs out."}</span></span></Link>}
           {data.expiryBatches.length > 0 && <Link href="/inventory" className="flex items-start gap-3 rounded-xl border border-orange-100 bg-orange-50/70 p-3"><CalendarClock size={17} className="mt-0.5 shrink-0 text-orange-700"/><span className="min-w-0"><strong className="block text-xs text-orange-900">{data.expiryBatches.length} {sw ? "batch zinakaribia expiry" : "batches nearing expiry"}</strong><span className="text-[11px] text-orange-800">{sw ? "Tumia batch zinazo-expire mapema kwa utaratibu salama." : "Review near-expiry batches and apply FEFO."}</span></span></Link>}
-          {data.overdueDebts.length > 0 && <Link href="/debts" className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3"><Wallet size={17} className="mt-0.5 shrink-0 text-slate-600"/><span className="min-w-0"><strong className="block text-xs text-slate-800">{data.overdueDebts.length} {sw ? "madeni yamechelewa" : "overdue customer balances"}</strong><span className="text-[11px] text-slate-600">{sw ? "Fuatilia wateja wenye malipo yaliyochelewa." : "Follow up customers with overdue balances."}</span></span></Link>}
+          {overdueDebtCount > 0 && <Link href="/debts" className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3"><Wallet size={17} className="mt-0.5 shrink-0 text-slate-600"/><span className="min-w-0"><strong className="block text-xs text-slate-800">{overdueDebtCount} {sw ? "madeni yamechelewa" : "overdue customer balances"}</strong><span className="text-[11px] text-slate-600">{sw ? "Fuatilia wateja wenye malipo yaliyochelewa." : "Follow up customers with overdue balances."}</span></span></Link>}
           {!totalAlerts && <p className="rounded-xl bg-emerald-50 p-4 text-xs text-emerald-800">{sw ? "Hongera! Hakuna tahadhari muhimu zilizopatikana." : "All clear. No critical stock or debt alerts found."}</p>}
         </div>
       </section>
     </div>
 
     <div className="mt-5 grid gap-5 xl:grid-cols-2">
-      <section className="card overflow-hidden">
+      {data.showSales && <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 px-4 py-4"><div><h2 className="section-title">{sw ? "Bidhaa zinazouzwa zaidi" : "Top-selling products"}</h2><p className="section-subtitle">{sw ? "Kwa mwezi huu." : "Based on quantity sold this month."}</p></div><TrendingUp size={18} className="text-forest-700"/></div>
         {data.bestSellers.length ? <div className="divide-y divide-slate-100">{data.bestSellers.map((item, index) => <div key={item.name} className="flex items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-lg bg-forest-50 text-xs font-bold text-forest-700">{index + 1}</span><span className="truncate text-sm font-semibold text-slate-800">{item.name}</span></div><div className="shrink-0 text-right"><p className="text-sm font-bold text-slate-900">{Number(item.quantity).toLocaleString()}</p><p className="text-[10px] text-slate-500">{money(Number(item.revenue))}</p></div></div>)}</div> : <p className="px-4 py-8 text-center text-sm text-slate-500">{sw ? "Bado hakuna mauzo ya kutosha." : "No sales data yet."}</p>}
-      </section>
+      </section>}
       <section className="card p-4 sm:p-5">
         <div className="mb-4 flex items-center gap-2"><ZapIcon/><div><h2 className="section-title">{sw ? "Mapendekezo ya mfumo" : "Smart recommendations"}</h2><p className="section-subtitle">{sw ? "Hatua zinazopendekezwa kutokana na data ya sasa." : "Suggested next steps based on current business data."}</p></div></div>
         <ul className="space-y-3">{insights.map((insight, index) => <li key={index} className="flex gap-2 text-xs leading-5 text-slate-700"><span className="mt-1 size-1.5 shrink-0 rounded-full bg-forest-600"/>{insight}</li>)}</ul>
