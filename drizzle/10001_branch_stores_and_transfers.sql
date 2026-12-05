@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS stores (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS stores_one_main_uq ON stores(store_type) WHERE store_type = 'main';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS default_store_id uuid REFERENCES stores(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS stores_branch_idx ON stores(branch_id);
 
 CREATE TABLE IF NOT EXISTS store_stock (
@@ -59,6 +60,8 @@ ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS to_store_id uuid REFERENCES
 INSERT INTO stores (id, name, store_type)
 VALUES ('00000000-0000-4000-8000-000000000001', 'Main Store', 'main')
 ON CONFLICT (store_type) WHERE store_type = 'main' DO NOTHING;
+
+UPDATE users SET default_store_id = '00000000-0000-4000-8000-000000000001' WHERE role = 'cashier' AND default_store_id IS NULL;
 
 INSERT INTO store_stock (store_id, batch_id, quantity)
 SELECT '00000000-0000-4000-8000-000000000001', id, quantity_remaining
