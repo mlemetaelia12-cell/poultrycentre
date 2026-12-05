@@ -844,7 +844,7 @@ export async function adjustStockAction(_previous: ActionState, formData: FormDa
       const current = Number(batch.quantityRemaining);
       const next = parsed.data.direction === "in" ? current + parsed.data.quantity : current - parsed.data.quantity;
       const storeNext = parsed.data.direction === "in" ? storeCurrent + parsed.data.quantity : storeCurrent - parsed.data.quantity;
-      if (next < -0.000001 || storeNext < -0.000001) throw new Error("Adjustment cannot make Main Store stock negative.");
+      if (next < -0.000001 || storeNext < -0.000001) throw new Error("Adjustment cannot make this store stock negative.");
       await tx.update(batches).set({ quantityRemaining: Math.max(0, next).toFixed(3) }).where(eq(batches.id, batch.id));
       if (storeBalance) await tx.update(storeStock).set({ quantity: Math.max(0, storeNext).toFixed(3), updatedAt: new Date() }).where(eq(storeStock.id, storeBalance.id));
       else if (parsed.data.direction === "in") await tx.insert(storeStock).values({ storeId, batchId: batch.id, quantity: parsed.data.quantity.toFixed(3) });
