@@ -48,7 +48,7 @@ export default async function DashboardPage() {
       </div>
       <div className="divide-y divide-slate-100">
         {pendingDiscounts.map((request) => {
-          const items = Array.isArray(request.orderSummary) ? request.orderSummary as Array<{ productId: string; quantity: number; unitName: string; unitPrice: number }> : [];
+          const items = Array.isArray(request.orderSummary) ? request.orderSummary as Array<{ productName: string; quantity: number; unitName: string; unitPrice: number }> : [];
           return <article key={request.id} className="space-y-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><p className="text-sm font-bold text-slate-900">{request.cashier}</p><p className="text-[11px] text-slate-500">{new Date(request.createdAt).toLocaleString(sw ? "sw-TZ" : "en-TZ", { timeZone: "Africa/Dar_es_Salaam" })}</p></div>
@@ -56,7 +56,7 @@ export default async function DashboardPage() {
             </div>
             <p className="text-xs text-slate-600">{sw ? "Jumla kabla ya punguzo:" : "Subtotal:"} <strong>{money(Number(request.subtotal))}</strong></p>
             <p className="text-xs text-slate-700">{sw ? "Sababu:" : "Reason:"} {request.reason}</p>
-            <ul className="space-y-1 rounded-xl bg-slate-50 p-3">{items.map((item, index) => <li key={index} className="text-xs text-slate-700">{item.quantity} × {item.unitName} · {money(item.unitPrice)} <span className="text-slate-400">({item.productId.slice(0, 8)})</span></li>)}</ul>
+            <ul className="space-y-1 rounded-xl bg-slate-50 p-3">{items.map((item, index) => <li key={index} className="text-xs text-slate-700">{item.productName} · {item.quantity} × {item.unitName} · {money(item.unitPrice)}</li>)}</ul>
             <div className="flex flex-wrap gap-2">
               <form action={decideDiscountApprovalAction}><input type="hidden" name="requestId" value={request.id}/><button name="decision" value="approved" className="min-h-11 rounded-xl bg-forest-700 px-4 py-2 text-xs font-bold text-white">{sw ? "Idhinisha" : "Approve"}</button></form>
               <form action={decideDiscountApprovalAction}><input type="hidden" name="requestId" value={request.id}/><button name="decision" value="declined" className="min-h-11 rounded-xl border border-red-200 px-4 py-2 text-xs font-bold text-red-700">{sw ? "Kataa" : "Decline"}</button></form>
