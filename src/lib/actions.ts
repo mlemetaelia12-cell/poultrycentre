@@ -789,12 +789,20 @@ export async function createStaffAction(_previous: ActionState, formData: FormDa
     username: formData.get("username"), displayName: formData.get("displayName"), password: formData.get("password"), role: formData.get("role"),
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check staff account details." };
+  const requestedStoreId = safeText(formData.get("defaultStoreId"), 36);
+  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Select a valid assigned store." };
+  const db = getDb();
+  const [mainStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+  const assignedStoreId = requestedStoreId || (parsed.data.role === "cashier" ? mainStore?.id ?? null : null);
+  if (assignedStoreId) {
+    const [activeStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, assignedStoreId), eq(stores.active, true))).limit(1);
+    if (!activeStore) return { error: "The assigned store is unavailable." };
+  }
   try {
     const passwordHash = await argon2.hash(parsed.data.password, { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
-    const db = getDb();
     const meta = await requestMeta();
     await db.transaction(async (tx) => {
-      const [created] = await tx.insert(users).values({ username: parsed.data.username, displayName: parsed.data.displayName, passwordHash, role: parsed.data.role as Role, forcePasswordChange: true }).returning({ id: users.id });
+      const [created] = await tx.insert(users).values({ username: parsed.data.username, displayName: parsed.data.displayName, passwordHash, role: parsed.data.role as Role, forcePasswordChange: true, defaultStoreId: assignedStoreId }).returning({ id: users.id });
       await tx.insert(auditLogs).values({ actorId: actor.id, action: "staff.create", entityType: "user", entityId: created.id, details: { username: parsed.data.username, role: parsed.data.role }, ipHash: sha256(meta.ip) });
     });
     revalidatePath("/staff"); return { success: "Staff account created. Ask the staff member to change the temporary password at first sign-in." };
