@@ -130,7 +130,7 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
         const items = itemsBySale.get(sale.id) ?? [];
         return <article key={sale.id} className="card min-w-0 p-4 sm:p-5">
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="break-all text-sm font-extrabold text-slate-800">{sale.receiptNumber}</p><span className={`badge ${sale.status === "completed" ? "badge-green" : sale.status === "void" ? "badge-red" : "badge-amber"}`}>{sale.status}</span></div><p className="mt-1 text-xs text-slate-500">{dateTime(sale.createdAt)} · {customer ?? "Walk-in customer"} · {cashier}</p></div>
+            <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="break-all text-sm font-extrabold text-slate-800">{sale.receiptNumber}</p><span className={`badge ${sale.status === "completed" ? "badge-green" : sale.status === "void" ? "badge-red" : "badge-amber"}`}>{sale.status}</span></div><p className="mt-1 text-xs text-slate-500">{locale === "sw" ? "Tarehe ya mauzo" : "Sale date"}: {sale.saleDate} · {locale === "sw" ? "Imeingizwa" : "Recorded"}: {dateTime(sale.createdAt)} · {customer ?? "Walk-in customer"} · {cashier}</p></div>
             <Link href={`/receipts/${sale.id}`} className="inline-flex min-h-9 items-center rounded-lg border border-forest-200 px-3 text-xs font-semibold text-forest-700 hover:bg-forest-50">{t(locale, "viewSaleDetails")}</Link>
           </div>
           <div className="mt-4 border-t border-slate-100 pt-3">
