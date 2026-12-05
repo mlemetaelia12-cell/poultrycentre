@@ -23,7 +23,7 @@ type InitialDraft = {
 
 const paymentOptions = [{ value: "cash", en: "Cash", sw: "Taslimu" }, { value: "mpesa", en: "M-Pesa", sw: "M-Pesa" }, { value: "mixx", en: "Mixx by Yas", sw: "Mixx by Yas" }, { value: "airtel_money", en: "Airtel Money", sw: "Airtel Money" }, { value: "halopesa", en: "HaloPesa", sw: "HaloPesa" }, { value: "bank_transfer", en: "Bank transfer", sw: "Benki" }];
 
-export function PosForm({ products, customers, locale = "en", initialDraft }: { products: Product[]; customers: Customer[]; locale?: Locale; initialDraft?: InitialDraft }) {
+export function PosForm({ products, customers, locale = "en", role, initialDraft }: { products: Product[]; customers: Customer[]; locale?: Locale; role: "owner" | "manager" | "cashier" | "stock_attendant"; initialDraft?: InitialDraft }) {
   const [state, formAction, pending] = useActionState(createSaleAction, {} as ActionState);
   const [approvalState, approvalFormAction, approvalPending] = useActionState(requestDiscountApprovalAction, {} as { error?: string; success?: string; requestId?: string });
   const [approvedRequestId, setApprovedRequestId] = useState("");
@@ -175,11 +175,11 @@ const [approverPassword, setApproverPassword] = useState("");
     min="0"
     step="0.01"
     value={discount}
-    onChange={(e) => setDiscount(e.target.value)}
+    onChange={(e) => { setDiscount(e.target.value); setApprovedRequestId(""); setApprovalStatus(""); }}
   />
 </div>
 
-{Number(discount) > 0 && (
+{Number(discount) > 0 && role === "cashier" && (
   <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3">
     <div>
       <h3 className="text-sm font-bold text-amber-900">{sw ? "Idhini ya punguzo" : "Discount approval"}</h3>
