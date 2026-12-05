@@ -52,6 +52,7 @@ export function PosForm({ products, customers, stores, locale = "en", role, init
     setCart([]);
     setPayments([{ method: "cash", amount: "", reference: "" }]);
     setDiscount("0");
+    setDiscountReason("");
     setApprovedRequestId(""); setApprovalStatus("");
     setNotes("");
     setCustomerId(""); setNewCustomerName(""); setNewCustomerPhone(""); setNewCustomerCreditLimit("");
