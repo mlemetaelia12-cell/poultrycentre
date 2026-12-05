@@ -314,6 +314,22 @@ export const quarantinedStock = pgTable("quarantined_stock", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const discountApprovalRequests = pgTable("discount_approval_requests", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  cashierId: uuid("cashier_id").notNull().references(() => users.id),
+  approverId: uuid("approver_id").references(() => users.id),
+  status: varchar("status", { length: 16 }).notNull().default("pending"),
+  subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),
+  discount: numeric("discount", { precision: 14, scale: 2 }).notNull(),
+  reason: text("reason").notNull(),
+  orderSummary: jsonb("order_summary").notNull(),
+  salePayload: jsonb("sale_payload").notNull(),
+  decisionNote: text("decision_note"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ cashierIdx: index("discount_approval_cashier_created_idx").on(t.cashierId, t.createdAt), statusIdx: index("discount_approval_status_created_idx").on(t.status, t.createdAt) }));
+
 export const notifications = pgTable("notifications", {
   id: uuid("id").defaultRandom().primaryKey(),
   type: notificationTypeEnum("type").notNull(),
@@ -321,6 +337,7 @@ export const notifications = pgTable("notifications", {
   message: text("message").notNull(),
   recordType: varchar("record_type", { length: 40 }),
   recordId: uuid("record_id"),
+  recipientUserId: uuid("recipient_user_id").references(() => users.id, { onDelete: "cascade" }),
   readAt: timestamp("read_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
