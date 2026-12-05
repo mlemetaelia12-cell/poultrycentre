@@ -10,7 +10,6 @@ import Link from "next/link";
 import { calculateProfitMetrics } from "@/lib/finance";
 
 function dayKey(date: Date) { return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Dar_es_Salaam", year: "numeric", month: "2-digit", day: "2-digit" }).format(date); }
-function startOfDay(date: string) { return new Date(`${date}T00:00:00+03:00`); }
 
 export default async function ReportsPage() {
   const db = getDb();
