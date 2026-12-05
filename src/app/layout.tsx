@@ -8,9 +8,9 @@ const plusJakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-pl
 
 export const metadata: Metadata = {
   title: { default: "POULTRY CENTRE", template: "%s | POULTRY CENTRE" },
-  description: "Secure veterinary shop management for POULTRY CENTRE.",
+  description: "Livestock and poultry business management for POULTRY CENTRE.",
   applicationName: "POULTRY CENTRE",
-  icons: { icon: "/poultry-farm-icon-192.png", shortcut: "/poultry-farm-icon-192.png", apple: "/poultry-farm-icon-192.png" },
+  icons: { icon: "/poultry-centre-logo.svg", shortcut: "/poultry-centre-logo.svg", apple: "/poultry-centre-logo.svg" },
   manifest: "/manifest.webmanifest",
   robots: { index: false, follow: false },
 };
