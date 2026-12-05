@@ -20,7 +20,7 @@ export async function AppShell({ user, children }: { user: SessionUser; children
   return (
     <div className="min-h-screen bg-canvas lg:flex">
       <Sidebar role={user.role} displayName={user.displayName} dashboardOnly={dashboardOnly} />
-      <NotificationRefresh initialCount={unreadCount} />
+      <NotificationRefresh initialCount={unreadCount} enabled={user.role === "owner" || user.role === "cashier"} />
     <FirstRunGuide userId={user.id} language={locale} />
       <div className="min-w-0 flex-1">
         <header className="no-print sticky top-0 z-30 flex min-h-[68px] items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-3 backdrop-blur-md sm:px-7">
