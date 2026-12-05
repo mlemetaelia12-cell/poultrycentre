@@ -406,7 +406,10 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
     lines = parseJson(formData.get("items"), saleLineSchema);
     paymentLines = parseJson(formData.get("payments"), salePaymentsSchema);
   } catch (error) { return { error: error instanceof Error ? error.message : "Sale details are invalid." }; }
-  const customerId = safeText(formData.get("customerId"), 36);
+  let customerId = safeText(formData.get("customerId"), 36);
+  const newCustomerName = safeText(formData.get("newCustomerName"), 180);
+  const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
+  const newCustomerCreditLimit = safeNumber(formData.get("newCustomerCreditLimit"), 0);
   const draftOrderId = safeText(formData.get("draftOrderId"), 36);
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
