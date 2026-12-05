@@ -839,10 +839,13 @@ export async function requestDiscountApprovalAction(_previous: { error?: string;
   const db = getDb();
   const [owner] = await db.select({ id: users.id }).from(users).where(and(eq(users.role, "owner"), eq(users.active, true))).limit(1);
   if (!owner) return { error: "No active owner account is configured to approve discounts." };
+  const productRows = await db.select({ id: products.id, name: products.name }).from(products).where(inArray(products.id, [...new Set(lines.map((line) => line.productId))]));
+  const productNames = new Map(productRows.map((product) => [product.id, product.name]));
+  if (productRows.length !== new Set(lines.map((line) => line.productId)).size) return { error: "One or more products are no longer available." };
   try {
     const [request] = await db.insert(discountApprovalRequests).values({
       cashierId: actor.id, subtotal: (subtotalCents / 100).toFixed(2), discount: discount.toFixed(2),
-      reason, fingerprint, orderSummary: lines.map((line) => ({ productId: line.productId, quantity: line.quantity, unitName: line.unitName, unitPrice: line.unitPrice })),
+      reason, fingerprint, orderSummary: lines.map((line) => ({ productName: productNames.get(line.productId) ?? "Unknown product", quantity: line.quantity, unitName: line.unitName, unitPrice: line.unitPrice })),
       salePayload: payload,
     }).returning({ id: discountApprovalRequests.id });
     await db.insert(notifications).values({
