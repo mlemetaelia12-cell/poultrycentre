@@ -11,7 +11,7 @@ import { getDb } from "@/db";
 import {
   authAttempts, auditLogs, batches, businessSettings, cashierShifts, categories, customers, debtTransactions, operationRequests,
   expenses, notifications, paymentAllocations, payments, products, purchaseItems, purchasePayments, purchases, saleItems, sales, sessions, discountApprovalRequests,
-  quarantinedStock, stockMovements, suppliers, unitConversions, users, exchanges, draftOrders, draftOrderItems,
+  quarantinedStock, stockMovements, suppliers, unitConversions, users, exchanges, draftOrders, draftOrderItems, warehouses, stockTransfers, stockTransferItems,
 } from "@/db/schema";
 import { createSession, getSession, isMobileUserAgent, requestMeta, SESSION_COOKIE, sha256 } from "./auth";
 import { requirePermission, requireUser } from "./auth";
@@ -180,6 +180,79 @@ export async function createSupplierAction(_previous: ActionState, formData: For
     });
     revalidatePath("/purchases"); return { success: "Supplier added." };
   } catch { return { error: "Could not add the supplier. Check the details and try again." }; }
+}
+
+export async function createWarehouseAction(_previous: ActionState, formData: FormData): Promise<ActionState> {
+  const actor = await requirePermission("inventory:write", true);
+  if (actor.role !== "owner" && actor.role !== "manager") return { error: "Only the Owner or Manager can create a warehouse or shop." };
+  const parsed = z.object({ name: z.string().trim().min(2).max(120), locationType: z.enum(["warehouse", "shop"]), address: z.string().trim().max(500) }).safeParse({
+    name: formData.get("name"), locationType: formData.get("locationType"), address: safeText(formData.get("address"), 500),
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check location details." };
+  const codeBase = parsed.data.name.toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "LOCATION";
+  const code = `${codeBase}-${randomUUID().slice(0, 6).toUpperCase()}`;
+  try {
+    await getDb().transaction(async (tx) => {
+      const [location] = await tx.insert(warehouses).values({ name: parsed.data.name, code, locationType: parsed.data.locationType, address: parsed.data.address || null, createdBy: actor.id }).returning({ id: warehouses.id });
+      await tx.insert(auditLogs).values({ actorId: actor.id, action: "inventory.location.create", entityType: "warehouse", entityId: location.id, details: { name: parsed.data.name, locationType: parsed.data.locationType, code } });
+    });
+    revalidatePath("/inventory/locations"); revalidatePath("/inventory"); revalidatePath("/purchases"); revalidatePath("/sales");
+    return { success: "Location created successfully." };
+  } catch { return { error: "Could not create this location. Try another location name." }; }
+}
+
+export async function transferStockAction(_previous: ActionState, formData: FormData): Promise<ActionState> {
+  const actor = await requirePermission("inventory:write", true);
+  const idempotencyKey = safeText(formData.get("idempotencyKey"), 36);
+  if (!idempotencyKeySchema.safeParse(idempotencyKey).success) return { error: "Refresh the page before recording this transfer." };
+  const parsed = z.object({ sourceBatchId: uuidSchema, destinationWarehouseId: uuidSchema, quantity: z.coerce.number().positive().max(100000000), reason: z.string().trim().min(5).max(500) }).safeParse({
+    sourceBatchId: formData.get("sourceBatchId"), destinationWarehouseId: formData.get("destinationWarehouseId"), quantity: formData.get("quantity"), reason: formData.get("reason"),
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check stock transfer details." };
+  const fingerprint = sha256(JSON.stringify({ actorId: actor.id, ...parsed.data }));
+  try {
+    const result = await getDb().transaction(async (tx) => {
+      const [claim] = await tx.insert(operationRequests).values({ actorId: actor.id, scope: "stock.transfer", idempotencyKey, fingerprint }).onConflictDoNothing().returning({ id: operationRequests.id });
+      if (!claim) {
+        const [prior] = await tx.select().from(operationRequests).where(and(eq(operationRequests.actorId, actor.id), eq(operationRequests.scope, "stock.transfer"), eq(operationRequests.idempotencyKey, idempotencyKey))).for("update").limit(1);
+        if (!prior || prior.fingerprint !== fingerprint) throw new Error("This transfer key was already used for different details. Refresh the transfer form.");
+        if (!prior.entityId) throw new Error("This transfer is already being processed. Check transfer history before retrying.");
+        return { duplicate: true as const, entityId: prior.entityId };
+      }
+      const [sourceBatch] = await tx.select().from(batches).where(eq(batches.id, parsed.data.sourceBatchId)).for("update").limit(1);
+      if (!sourceBatch) throw new Error("The selected source batch does not exist.");
+      const [sourceLocation] = await tx.select().from(warehouses).where(and(eq(warehouses.id, sourceBatch.warehouseId), eq(warehouses.active, true))).limit(1);
+      const [destination] = await tx.select().from(warehouses).where(and(eq(warehouses.id, parsed.data.destinationWarehouseId), eq(warehouses.active, true))).for("update").limit(1);
+      if (!sourceLocation || !destination) throw new Error("The source or destination location is inactive or unavailable.");
+      if (sourceLocation.id === destination.id) throw new Error("Choose a different destination location.");
+      if (sourceBatch.expiryDate < todayDateTz()) throw new Error("Expired batches cannot be transferred as sellable stock.");
+      const available = Number(sourceBatch.quantityRemaining);
+      if (parsed.data.quantity > available + 0.000001) throw new Error(`Transfer quantity exceeds available stock. Available: ${available}.`);
+      const transferNumber = `TRF-${todayDateTz().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
+      const [transfer] = await tx.insert(stockTransfers).values({ transferNumber, sourceWarehouseId: sourceLocation.id, destinationWarehouseId: destination.id, reason: parsed.data.reason, createdBy: actor.id }).returning({ id: stockTransfers.id });
+      const remaining = Math.max(0, available - parsed.data.quantity);
+      await tx.update(batches).set({ quantityRemaining: remaining.toFixed(3) }).where(eq(batches.id, sourceBatch.id));
+      const [destinationBatch] = await tx.insert(batches).values({
+        productId: sourceBatch.productId, warehouseId: destination.id, batchNumber: sourceBatch.batchNumber, expiryDate: sourceBatch.expiryDate,
+        quantityReceived: parsed.data.quantity.toFixed(3), quantityRemaining: parsed.data.quantity.toFixed(3), unitCost: sourceBatch.unitCost, purchaseId: sourceBatch.purchaseId,
+      }).returning({ id: batches.id });
+      await tx.insert(stockTransferItems).values({ transferId: transfer.id, productId: sourceBatch.productId, sourceBatchId: sourceBatch.id, destinationBatchId: destinationBatch.id, batchNumber: sourceBatch.batchNumber, quantity: parsed.data.quantity.toFixed(3), unitCost: sourceBatch.unitCost });
+      await tx.insert(stockMovements).values({
+        productId: sourceBatch.productId, batchId: sourceBatch.id, warehouseId: sourceLocation.id, movementType: "transfer_out", quantity: (-parsed.data.quantity).toFixed(3),
+        referenceType: "stock_transfer", referenceId: transfer.id, reason: `Transfer ${transferNumber} to ${destination.name}: ${parsed.data.reason}`, actorId: actor.id,
+      });
+      await tx.insert(stockMovements).values({
+        productId: sourceBatch.productId, batchId: destinationBatch.id, warehouseId: destination.id, movementType: "transfer_in", quantity: parsed.data.quantity.toFixed(3),
+        referenceType: "stock_transfer", referenceId: transfer.id, reason: `Transfer ${transferNumber} from ${sourceLocation.name}: ${parsed.data.reason}`, actorId: actor.id,
+      });
+      await tx.insert(auditLogs).values({ actorId: actor.id, action: "inventory.stock.transfer", entityType: "stock_transfer", entityId: transfer.id, details: { transferNumber, productId: sourceBatch.productId, batchNumber: sourceBatch.batchNumber, quantity: parsed.data.quantity, source: sourceLocation.name, destination: destination.name, reason: parsed.data.reason } });
+      await tx.insert(notifications).values({ type: "stock_adjustment", title: "Stock transfer completed", message: `${parsed.data.quantity} units of batch ${sourceBatch.batchNumber} moved from ${sourceLocation.name} to ${destination.name}.`, recordType: "stock_transfer", recordId: transfer.id });
+      await tx.update(operationRequests).set({ entityType: "stock_transfer", entityId: transfer.id }).where(eq(operationRequests.id, claim.id));
+      return { duplicate: false as const, entityId: transfer.id };
+    });
+    revalidatePath("/inventory"); revalidatePath("/inventory/locations"); revalidatePath("/dashboard"); revalidatePath("/notifications"); revalidatePath("/sales"); revalidatePath("/purchases");
+    return { success: result.duplicate ? "This transfer was already recorded. No duplicate stock was moved." : "Stock transferred successfully. Both source and destination batches were recorded." };
+  } catch (error) { return { error: error instanceof Error ? error.message : "Stock transfer failed." }; }
 }
 
 const purchaseLineSchema = z.array(z.object({ productId: uuidSchema, batchNumber: z.string().trim().min(1).max(100), expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), quantity: z.number().positive().max(1000000), unitCost: z.number().min(0).max(999999999) })).min(1).max(500);
