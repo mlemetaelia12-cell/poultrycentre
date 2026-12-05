@@ -928,7 +928,7 @@ export async function voidUnpaidCreditSaleAction(formData: FormData) {
         const [batch] = await tx.select().from(batches).where(eq(batches.id, item.batchId)).for("update").limit(1);
         if (!batch) throw new Error("An original stock batch is missing. Sale was not cancelled.");
         await tx.update(batches).set({ quantityRemaining: (Number(batch.quantityRemaining) + Number(item.baseQuantity)).toFixed(3) }).where(eq(batches.id, batch.id));
-        await tx.insert(stockMovements).values({ productId: item.productId, batchId: item.batchId, movementType: "void_sale", quantity: Number(item.baseQuantity).toFixed(3), referenceType: "sale_void", referenceId: sale.id, actorId: actor.id, reason: `Restored from approved cancellation: ${reason}` });
+        await tx.insert(stockMovements).values({ productId: item.productId, batchId: item.batchId, warehouseId: batch.warehouseId, movementType: "void_sale", quantity: Number(item.baseQuantity).toFixed(3), referenceType: "sale_void", referenceId: sale.id, actorId: actor.id, reason: `Restored from approved cancellation: ${reason}` });
       }
       if (sale.customerId && Number(sale.balanceDue) > 0) {
         await tx.insert(debtTransactions).values({ customerId: sale.customerId, saleId: sale.id, transactionType: "credit", amount: sale.balanceDue, notes: `Reversal of cancelled credit sale ${sale.receiptNumber}: ${reason}`, createdBy: actor.id });
@@ -1217,7 +1217,7 @@ export async function createExchangeAction(_previous: ActionState, formData: For
         if (remainingReplacement <= 0.000001) break;
         const take = Math.min(remainingReplacement, Number(batch.quantityRemaining));
         await tx.update(batches).set({ quantityRemaining: (Number(batch.quantityRemaining) - take).toFixed(3) }).where(eq(batches.id, batch.id));
-        await tx.insert(stockMovements).values({ productId: replacement.id, batchId: batch.id, movementType: "exchange_out", quantity: (-take).toFixed(3), referenceType: "exchange", referenceId: exchange.id, actorId: actor.id, reason: `Replacement for exchange ${exchange.id}` });
+        await tx.insert(stockMovements).values({ productId: replacement.id, batchId: batch.id, warehouseId: batch.warehouseId, movementType: "exchange_out", quantity: (-take).toFixed(3), referenceType: "exchange", referenceId: exchange.id, actorId: actor.id, reason: `Replacement for exchange ${exchange.id}` });
         remainingReplacement -= take;
       }
       if (differenceCents !== 0) await tx.insert(payments).values({ saleId: original.sale.id, customerId: original.sale.customerId, amount: (differenceCents / 100).toFixed(2), method: parsed.data.paymentMethod, paymentType: differenceCents > 0 ? "exchange_difference" : "refund", reference: `Exchange ${exchange.id}`, receivedBy: actor.id });
