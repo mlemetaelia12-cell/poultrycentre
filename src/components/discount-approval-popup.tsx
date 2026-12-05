@@ -6,7 +6,7 @@ import { decideDiscountApprovalAction } from "@/lib/actions";
 import { money } from "@/lib/format";
 
 type ApprovalItem = { productName: string; quantity: number; unitName: string; unitPrice: number };
-type ApprovalRequest = { id: string; cashier: string; subtotal: string; discount: string; reason: string; orderSummary: unknown; createdAt: Date };
+type ApprovalRequest = { id: string; cashier: string; subtotal: string; discount: string; reason: string; orderSummary: unknown; createdAt: Date; storeName: string | null };
 
 export function DiscountApprovalPopup({ requests, locale }: { requests: ApprovalRequest[]; locale: "en" | "sw" }) {
   const [open, setOpen] = useState(true);
@@ -22,7 +22,7 @@ export function DiscountApprovalPopup({ requests, locale }: { requests: Approval
         {requests.map((request) => {
           const items = Array.isArray(request.orderSummary) ? request.orderSummary as ApprovalItem[] : [];
           return <article key={request.id} className="space-y-3 rounded-xl border border-slate-200 p-3 sm:p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-bold text-slate-900">{request.cashier}</p><p className="text-[11px] text-slate-500">{new Date(request.createdAt).toLocaleString(sw ? "sw-TZ" : "en-TZ", { timeZone: "Africa/Dar_es_Salaam" })}</p></div><p className="text-lg font-extrabold text-amber-800">{money(Number(request.discount))}</p></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-bold text-slate-900">{request.cashier}</p><p className="text-[11px] text-slate-500">{request.storeName ?? "Main Store"} · {new Date(request.createdAt).toLocaleString(sw ? "sw-TZ" : "en-TZ", { timeZone: "Africa/Dar_es_Salaam" })}</p></div><p className="text-lg font-extrabold text-amber-800">{money(Number(request.discount))}</p></div>
             <p className="text-xs text-slate-600">{sw ? "Jumla kabla ya punguzo:" : "Subtotal:"} <strong>{money(Number(request.subtotal))}</strong></p>
             <p className="text-xs leading-5 text-slate-700">{sw ? "Sababu:" : "Reason:"} {request.reason}</p>
             <ul className="space-y-1 rounded-lg bg-slate-50 p-3">{items.map((item, index) => <li key={index} className="text-xs text-slate-700">{item.productName} · {item.quantity} × {item.unitName} · {money(item.unitPrice)}</li>)}</ul>
