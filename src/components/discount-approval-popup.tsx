@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { X, ShieldCheck } from "lucide-react";
 import { decideDiscountApprovalAction } from "@/lib/actions";
 import { money } from "@/lib/format";
@@ -10,6 +10,8 @@ type ApprovalRequest = { id: string; cashier: string; subtotal: string; discount
 
 export function DiscountApprovalPopup({ requests, locale }: { requests: ApprovalRequest[]; locale: "en" | "sw" }) {
   const [open, setOpen] = useState(true);
+  const requestKey = requests.map((request) => request.id).join("|");
+  useEffect(() => { setOpen(true); }, [requestKey]);
   const sw = locale === "sw";
   if (!requests.length || !open) return null;
   return <div className="fixed inset-0 z-[90] flex items-end justify-center bg-slate-950/40 p-3 backdrop-blur-[2px] sm:items-center">
