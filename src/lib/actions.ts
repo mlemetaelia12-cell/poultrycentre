@@ -407,6 +407,8 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
   const dueDate = safeText(formData.get("dueDate"), 10);
+  const saleDate = safeText(formData.get("saleDate"), 10) || todayDateTz();
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(saleDate) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) return { error: "Choose a valid sale date that is today or earlier." };
   if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || new Date(`${dueDate}T00:00:00Z`).toISOString().slice(0, 10) !== dueDate || dueDate < todayDateTz())) return { error: "Choose a valid credit due date that is today or later." };
   const saleType = formData.get("saleType") === "wholesale" ? "wholesale" : "retail";
   const discount = safeNumber(formData.get("discount"), 0);
@@ -591,7 +593,7 @@ if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
       }
       const receiptNumber = `PC-${todayDateTz().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
       const [sale] = await tx.insert(sales).values({
-        receiptNumber, customerId: customerId || null, saleType, subtotal: (subtotalCents / 100).toFixed(2), discount: (discountCents / 100).toFixed(2),
+        receiptNumber, saleDate, customerId: customerId || null, saleType, subtotal: (subtotalCents / 100).toFixed(2), discount: (discountCents / 100).toFixed(2),
         total: (totalCents / 100).toFixed(2), amountPaid: (paidCents / 100).toFixed(2), balanceDue: (dueCents / 100).toFixed(2),
         status: dueCents === 0 ? "completed" : paidCents === 0 ? "credit" : "partial", notes: notes || null, createdBy: actor.id,
       }).returning({ id: sales.id });
