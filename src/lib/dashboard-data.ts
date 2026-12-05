@@ -45,6 +45,9 @@ export async function getDashboardData(role: Role, userId: string) {
   const lastSevenStart = new Date(
     todayStart.getTime() - 6 * 24 * 60 * 60 * 1000,
   );
+  const tomorrowDate = dateKey(tomorrowStart);
+  const monthStartDate = `${month}-01`;
+  const lastSevenStartDate = dateKey(lastSevenStart);
 
   /*
    * Exchange profit effect:
@@ -108,8 +111,8 @@ export async function getDashboardData(role: Role, userId: string) {
       .from(sales)
       .where(
         and(
-          gte(sales.createdAt, todayStart),
-          lt(sales.createdAt, tomorrowStart),
+          gte(sales.saleDate, today),
+          lt(sales.saleDate, tomorrowDate),
           sql`${sales.status} <> 'void'`,
         ),
       ),
@@ -133,8 +136,8 @@ export async function getDashboardData(role: Role, userId: string) {
       .from(sales)
       .where(
         and(
-          gte(sales.createdAt, monthStart),
-          lt(sales.createdAt, tomorrowStart),
+          gte(sales.saleDate, monthStartDate),
+          lt(sales.saleDate, tomorrowDate),
           sql`${sales.status} <> 'void'`,
         ),
       ),
@@ -168,8 +171,8 @@ export async function getDashboardData(role: Role, userId: string) {
       .innerJoin(sales, eq(sales.id, saleItems.saleId))
       .where(
         and(
-          gte(sales.createdAt, todayStart),
-          lt(sales.createdAt, tomorrowStart),
+          gte(sales.saleDate, today),
+          lt(sales.saleDate, tomorrowDate),
           sql`${sales.status} <> 'void'`,
         ),
       ),
@@ -215,8 +218,8 @@ export async function getDashboardData(role: Role, userId: string) {
       .innerJoin(sales, eq(sales.id, saleItems.saleId))
       .where(
         and(
-          gte(sales.createdAt, monthStart),
-          lt(sales.createdAt, tomorrowStart),
+          gte(sales.saleDate, monthStartDate),
+          lt(sales.saleDate, tomorrowDate),
           sql`${sales.status} <> 'void'`,
         ),
       ),
@@ -378,8 +381,8 @@ export async function getDashboardData(role: Role, userId: string) {
       .innerJoin(products, eq(products.id, saleItems.productId))
       .where(
         and(
-          gte(sales.createdAt, monthStart),
-          lt(sales.createdAt, tomorrowStart),
+          gte(sales.saleDate, monthStartDate),
+          lt(sales.saleDate, tomorrowDate),
           sql`${sales.status} <> 'void'`,
         ),
       )
@@ -415,7 +418,7 @@ export async function getDashboardData(role: Role, userId: string) {
       .select({
         day: sql<string>`
           to_char(
-            ${sales.createdAt} AT TIME ZONE 'Africa/Dar_es_Salaam',
+            ${sales.saleDate},
             'YYYY-MM-DD'
           )
         `,
@@ -424,15 +427,15 @@ export async function getDashboardData(role: Role, userId: string) {
       .from(sales)
       .where(
         and(
-          gte(sales.createdAt, lastSevenStart),
-          lt(sales.createdAt, tomorrowStart),
+          gte(sales.saleDate, lastSevenStartDate),
+          lt(sales.saleDate, tomorrowDate),
           sql`${sales.status} <> 'void'`,
         ),
       )
       .groupBy(
         sql`
           to_char(
-            ${sales.createdAt} AT TIME ZONE 'Africa/Dar_es_Salaam',
+            ${sales.saleDate},
             'YYYY-MM-DD'
           )
         `,
@@ -441,7 +444,7 @@ export async function getDashboardData(role: Role, userId: string) {
         asc(
           sql`
             to_char(
-              ${sales.createdAt} AT TIME ZONE 'Africa/Dar_es_Salaam',
+              ${sales.saleDate},
               'YYYY-MM-DD'
             )
           `,
@@ -490,7 +493,7 @@ export async function getDashboardData(role: Role, userId: string) {
       .select({
         day: sql<string>`
           to_char(
-            ${sales.createdAt} AT TIME ZONE 'Africa/Dar_es_Salaam',
+            ${sales.saleDate},
             'YYYY-MM-DD'
           )
         `,
@@ -509,15 +512,15 @@ export async function getDashboardData(role: Role, userId: string) {
       .innerJoin(sales, eq(sales.id, saleItems.saleId))
       .where(
         and(
-          gte(sales.createdAt, lastSevenStart),
-          lt(sales.createdAt, tomorrowStart),
+          gte(sales.saleDate, lastSevenStartDate),
+          lt(sales.saleDate, tomorrowDate),
           sql`${sales.status} <> 'void'`,
         ),
       )
       .groupBy(
         sql`
           to_char(
-            ${sales.createdAt} AT TIME ZONE 'Africa/Dar_es_Salaam',
+            ${sales.saleDate},
             'YYYY-MM-DD'
           )
         `,
@@ -526,7 +529,7 @@ export async function getDashboardData(role: Role, userId: string) {
         asc(
           sql`
             to_char(
-              ${sales.createdAt} AT TIME ZONE 'Africa/Dar_es_Salaam',
+              ${sales.saleDate},
               'YYYY-MM-DD'
             )
           `,
