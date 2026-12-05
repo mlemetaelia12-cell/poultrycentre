@@ -578,31 +578,17 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
   const saleType = formData.get("saleType") === "wholesale" ? "wholesale" : "retail";
   const discount = safeNumber(formData.get("discount"), 0);
   if (discount < 0 || discount > 999999999) return { error: "Discount amount is invalid." };
-  const approverUsername = safeText(formData.get("approverUsername"), 40);
-const approverPasswordValue = formData.get("approverPassword");
-const approverPassword = typeof approverPasswordValue === "string" ? approverPasswordValue : "";
-
-if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
-  if (!approverUsername || !approverPassword || approverPassword.length > 200) {
-    return { error: "Owner or Manager approval credentials are required for this discount." };
+  const discountApprovalId = safeText(formData.get("discountApprovalId"), 36);
+  const discountReason = safeText(formData.get("discountReason"), 500);
+  if (discount > 0 && actor.role === "cashier" && (!uuidSchema.safeParse(discountApprovalId).success || discountReason.length < 5)) {
+    return { error: "Request and receive Owner approval for this discount before completing the sale." };
   }
-}
-
-const notes = safeText(formData.get("notes"), 1000);
-
-const fingerprint = sha256(JSON.stringify({
-  actorId: actor.id,
-  lines,
-  paymentLines,
-  customerId,
-  draftOrderId,
-  dueDate,
-  saleType,
-  discount,
-  approverUsername: discount > 0 && actor.role !== "owner" && actor.role !== "manager" ? approverUsername : null,
-  approverPassword: discount > 0 && actor.role !== "owner" && actor.role !== "manager" ? approverPassword : null,
-  notes,
-}));
+  const notes = safeText(formData.get("notes"), 1000);
+  const saleFingerprint = buildDiscountFingerprint(actor.id, {
+    lines, paymentLines, customerId, newCustomerName, newCustomerPhone, draftOrderId,
+    dueDate, saleDate, saleType, discount, notes, discountReason,
+  });
+  const fingerprint = sha256(JSON.stringify({ saleFingerprint, discountApprovalId: discount > 0 ? discountApprovalId : null }));
 
   try {
     const operation = await getDb().transaction(async (tx) => {
@@ -664,33 +650,20 @@ const fingerprint = sha256(JSON.stringify({
       }
 
       let discountApproverId: string | null = null;
-
-if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
-  const [approver] = await tx
-    .select({
-      id: users.id,
-      passwordHash: users.passwordHash,
-    })
-    .from(users)
-    .where(and(
-      eq(users.username, approverUsername),
-      eq(users.active, true),
-      eq(users.forcePasswordChange, false),
-      inArray(users.role, ["owner", "manager"]),
-    ))
-    .for("update")
-    .limit(1);
-
-  const validApproval = approver
-    ? await argon2.verify(approver.passwordHash, approverPassword).catch(() => false)
-    : false;
-
-  if (!validApproval || !approver) {
-    throw new Error("Invalid Owner or Manager approval credentials.");
-  }
-
-  discountApproverId = approver.id;
-}
+      let discountApprovalRequestId: string | null = null;
+      if (discount > 0 && actor.role === "cashier") {
+        const [approval] = await tx.select().from(discountApprovalRequests)
+          .where(and(
+            eq(discountApprovalRequests.id, discountApprovalId),
+            eq(discountApprovalRequests.requestedBy, actor.id),
+            eq(discountApprovalRequests.status, "approved"),
+          )).for("update").limit(1);
+        if (!approval || approval.fingerprint !== saleFingerprint) {
+          throw new Error("The approved discount no longer matches this basket. Request approval again.");
+        }
+        discountApproverId = approval.decidedBy;
+        discountApprovalRequestId = approval.id;
+      }
       const saleCalc: Array<{ productId: string; unitName: string; quantity: number; baseQuantity: number; unitPrice: number; lineCents: number; discountCents: number; maxDiscountCents: number }> = [];
       let subtotalCents = 0;
       for (const line of lines) {
@@ -809,19 +782,20 @@ if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
       }
       if (dueCents > 0 && saleCustomerId) await tx.insert(debtTransactions).values({ customerId: saleCustomerId, saleId: sale.id, transactionType: "debit", amount: (dueCents / 100).toFixed(2), dueDate: dueDate || null, createdBy: actor.id, notes: `Balance from ${receiptNumber}` });
       await tx.insert(auditLogs).values({ actorId: actor.id, action: "sale.create", entityType: "sale", entityId: sale.id, details: { receiptNumber, total: totalCents / 100, paid: paidCents / 100, due: dueCents / 100 } });
-      if (discountApproverId) {
-  await tx.insert(auditLogs).values({
-    actorId: discountApproverId,
-    action: "sale.discount.approve",
-    entityType: "sale",
-    entityId: sale.id,
-    details: {
-      cashierId: actor.id,
-      discount: discountCents / 100,
-      receiptNumber,
-    },
-  });
-}
+      if (discountApproverId && discountApprovalRequestId) {
+        await tx.update(discountApprovalRequests).set({
+          status: "consumed",
+          consumedSaleId: sale.id,
+          updatedAt: new Date(),
+        }).where(eq(discountApprovalRequests.id, discountApprovalRequestId));
+        await tx.insert(auditLogs).values({
+          actorId: discountApproverId,
+          action: "sale.discount.approve",
+          entityType: "sale",
+          entityId: sale.id,
+          details: { cashierId: actor.id, discount: discountCents / 100, receiptNumber, approvalRequestId: discountApprovalRequestId },
+        });
+      }
       if (draftOrderId) {
         await tx.update(draftOrders).set({
           status: "converted",
