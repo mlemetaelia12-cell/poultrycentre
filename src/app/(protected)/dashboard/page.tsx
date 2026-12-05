@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { getDashboardData } from "@/lib/dashboard-data";
 import { getDb } from "@/db";
-import { discountApprovalRequests, users } from "@/db/schema";
+import { discountApprovalRequests, users, stores } from "@/db/schema";
 import { desc, eq } from "drizzle-orm";
 import { DiscountApprovalPopup } from "@/components/discount-approval-popup";
 import { requireUser } from "@/lib/auth";
@@ -18,7 +18,7 @@ export default async function DashboardPage() {
   const user = await requireUser();
   const [data, locale, pendingDiscounts] = await Promise.all([
     getDashboardData(user.role, user.id), getLocale(),
-    user.role === "owner" ? getDb().select({ id: discountApprovalRequests.id, cashier: users.displayName, subtotal: discountApprovalRequests.subtotal, discount: discountApprovalRequests.discount, reason: discountApprovalRequests.reason, orderSummary: discountApprovalRequests.orderSummary, createdAt: discountApprovalRequests.createdAt }).from(discountApprovalRequests).innerJoin(users, eq(discountApprovalRequests.cashierId, users.id)).where(eq(discountApprovalRequests.status, "pending")).orderBy(desc(discountApprovalRequests.createdAt)).limit(30) : Promise.resolve([]),
+    user.role === "owner" ? getDb().select({ id: discountApprovalRequests.id, cashier: users.displayName, subtotal: discountApprovalRequests.subtotal, discount: discountApprovalRequests.discount, reason: discountApprovalRequests.reason, orderSummary: discountApprovalRequests.orderSummary, createdAt: discountApprovalRequests.createdAt, storeName: stores.name }).from(discountApprovalRequests).innerJoin(users, eq(discountApprovalRequests.cashierId, users.id)).leftJoin(stores, eq(discountApprovalRequests.storeId, stores.id)).where(eq(discountApprovalRequests.status, "pending")).orderBy(desc(discountApprovalRequests.createdAt)).limit(30) : Promise.resolve([]),
   ]);
   const sw = locale === "sw";
   const ownerView = data.showFinancials;
