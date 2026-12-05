@@ -10,6 +10,7 @@ const navItems: Array<{ href: string; key: Parameters<typeof t>[1]; permission: 
   { href: "/dashboard", key: "dashboard", permission: "dashboard:read", icon: LayoutDashboard },
   { href: "/sales", key: "sales", permission: "sales:read", icon: ShoppingCart },
   { href: "/products", key: "products", permission: "products:read", icon: Package },
+  { href: "/stores", key: "inventory", permission: "inventory:read", icon: Package },
   { href: "/debts", key: "debts", permission: "debts:read", icon: CreditCard },
   { href: "/sales/history", key: "history", permission: "sales:read", icon: History },
   { href: "/staff", key: "staff", permission: "staff:read", icon: Users },
