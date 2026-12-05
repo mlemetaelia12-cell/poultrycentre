@@ -21,7 +21,7 @@ export const accessModeEnum = pgEnum("access_mode", ["full", "dashboard"]);
 export const listingStatusEnum = pgEnum("record_status", ["active", "void", "draft"]);
 export const paymentMethodEnum = pgEnum("payment_method", ["cash", "mpesa", "mixx", "airtel_money", "halopesa", "bank_transfer"]);
 export const saleStatusEnum = pgEnum("sale_status", ["completed", "partial", "credit", "void"]);
-export const movementTypeEnum = pgEnum("movement_type", ["purchase", "sale", "adjustment_in", "adjustment_out", "damage", "expiry", "loss", "exchange_in", "exchange_out", "void_sale"]);
+export const movementTypeEnum = pgEnum("movement_type", ["purchase", "sale", "adjustment_in", "adjustment_out", "damage", "expiry", "loss", "exchange_in", "exchange_out", "void_sale", "transfer_in", "transfer_out"]);
 export const notificationTypeEnum = pgEnum("notification_type", ["low_stock", "expiry", "expired", "overdue_debt", "cash_discrepancy", "discount", "stock_adjustment", "security", "system"]);
 
 export const users = pgTable("users", {
@@ -259,10 +259,58 @@ export const debtTransactions = pgTable("debt_transactions", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const branches = pgTable("branches", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: varchar("name", { length: 120 }).notNull(),
+  location: text("location"),
+  phone: varchar("phone", { length: 32 }),
+  active: boolean("active").notNull().default(true),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ nameUq: uniqueIndex("branches_name_uq").on(t.name) }));
+
+export const stores = pgTable("stores", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  branchId: uuid("branch_id").references(() => branches.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 120 }).notNull(),
+  storeType: varchar("store_type", { length: 16 }).notNull().default("branch"),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ branchIdx: index("stores_branch_idx").on(t.branchId), nameUq: uniqueIndex("stores_name_uq").on(t.name), oneMainStoreUq: uniqueIndex("stores_one_main_uq").on(t.storeType).where(sql`${t.storeType} = 'main'`) }));
+
+export const storeStock = pgTable("store_stock", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+  batchId: uuid("batch_id").notNull().references(() => batches.id, { onDelete: "cascade" }),
+  quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull().default("0"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ batchStoreUq: uniqueIndex("store_stock_batch_store_uq").on(t.batchId, t.storeId), storeIdx: index("store_stock_store_idx").on(t.storeId) }));
+
+export const stockTransfers = pgTable("stock_transfers", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  reference: varchar("reference", { length: 40 }).notNull(),
+  fromStoreId: uuid("from_store_id").notNull().references(() => stores.id),
+  toStoreId: uuid("to_store_id").notNull().references(() => stores.id),
+  reason: text("reason"),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ referenceUq: uniqueIndex("stock_transfers_reference_uq").on(t.reference), createdIdx: index("stock_transfers_created_idx").on(t.createdAt) }));
+
+export const stockTransferItems = pgTable("stock_transfer_items", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  transferId: uuid("transfer_id").notNull().references(() => stockTransfers.id, { onDelete: "cascade" }),
+  batchId: uuid("batch_id").notNull().references(() => batches.id),
+  productId: uuid("product_id").notNull().references(() => products.id),
+  quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull(),
+});
+
 export const stockMovements = pgTable("stock_movements", {
   id: uuid("id").defaultRandom().primaryKey(),
   productId: uuid("product_id").notNull().references(() => products.id),
   batchId: uuid("batch_id").references(() => batches.id),
+  storeId: uuid("store_id").references(() => stores.id),
+  fromStoreId: uuid("from_store_id").references(() => stores.id),
+  toStoreId: uuid("to_store_id").references(() => stores.id),
   movementType: movementTypeEnum("movement_type").notNull(),
   quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull(),
   referenceType: varchar("reference_type", { length: 40 }),
