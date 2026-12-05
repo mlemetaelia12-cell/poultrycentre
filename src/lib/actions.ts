@@ -258,6 +258,8 @@ export async function saveDraftOrderAction(_previous: ActionState, formData: For
   const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
   const newCustomerCreditLimit = safeNumber(formData.get("newCustomerCreditLimit"), 0);
   const draftOrderId = safeText(formData.get("draftOrderId"), 36);
+  const requestedStoreId = safeText(formData.get("storeId"), 36);
+  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Select a valid selling store." };
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
 
   if (draftId && !uuidSchema.safeParse(draftId).success) return { error: "Draft order reference is invalid." };
@@ -434,7 +436,13 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
     return { error: "This discount must be approved by the owner before completing the sale." };
   }
   const notes = safeText(formData.get("notes"), 1000);
-  const approvalFingerprint = sha256(JSON.stringify({ actorId: actor.id, lines, paymentLines, customerId, saleDate, newCustomerName, newCustomerPhone, newCustomerCreditLimit, draftOrderId, dueDate, saleType, discount, notes }));
+  const db = getDb();
+  const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+  const sellingStoreId = requestedStoreId || defaultStore?.id || "";
+  if (!uuidSchema.safeParse(sellingStoreId).success) return { error: "Main Store is not configured. Apply the store migration first." };
+  const [sellingStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, sellingStoreId), eq(stores.active, true))).limit(1);
+  if (!sellingStore) return { error: "The selected selling store is inactive or unavailable." };
+  const approvalFingerprint = sha256(JSON.stringify({ actorId: actor.id, lines, paymentLines, customerId, saleDate, newCustomerName, newCustomerPhone, newCustomerCreditLimit, draftOrderId, dueDate, saleType, discount, notes, storeId: sellingStoreId }));
   const fingerprint = sha256(JSON.stringify({ approvalFingerprint, approvalRequestId }));
 
   try {
@@ -533,8 +541,7 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
         saleCalc.push({ productId: product.id, unitName: line.unitName, quantity: line.quantity, baseQuantity, unitPrice: configuredPrice, lineCents, discountCents: 0, maxDiscountCents });
         subtotalCents += lineCents;
       }
-      const [mainStore] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
-      if (!mainStore) throw new Error("Main Store is not configured. Apply the store migration before selling.");
+      const mainStore = sellingStore;
       const requiredByProduct = new Map<string, number>();
       for (const line of saleCalc) requiredByProduct.set(line.productId, (requiredByProduct.get(line.productId) ?? 0) + line.baseQuantity);
       for (const [productId, requiredQuantity] of requiredByProduct) {
@@ -583,7 +590,7 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
       const [sale] = await tx.insert(sales).values({
         receiptNumber, saleDate, customerId: customerId || null, saleType, subtotal: (subtotalCents / 100).toFixed(2), discount: (discountCents / 100).toFixed(2),
         total: (totalCents / 100).toFixed(2), amountPaid: (paidCents / 100).toFixed(2), balanceDue: (dueCents / 100).toFixed(2),
-        status: dueCents === 0 ? "completed" : paidCents === 0 ? "credit" : "partial", notes: notes || null, createdBy: actor.id,
+        status: dueCents === 0 ? "completed" : paidCents === 0 ? "credit" : "partial", notes: notes || null, createdBy: actor.id, storeId: sellingStoreId,
       }).returning({ id: sales.id });
 
       for (const line of saleCalc) {
