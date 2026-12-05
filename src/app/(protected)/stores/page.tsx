@@ -16,7 +16,7 @@ export default async function StoresPage() {
     db.select({ storeId: storeStock.storeId, batchId: batches.id, product: products.name, sku: products.sku, batchNumber: batches.batchNumber, expiryDate: batches.expiryDate, quantity: storeStock.quantity })
       .from(storeStock).innerJoin(batches, eq(batches.id, storeStock.batchId)).innerJoin(products, eq(products.id, batches.productId))
       .where(gt(storeStock.quantity, "0")).orderBy(products.name, batches.expiryDate).limit(1000),
-    db.select({ transfer: stockTransfers, staff: users.displayName, itemCount: sql<number>`COUNT(${stockTransferItems.id})` })
+    db.select({ transfer: stockTransfers, staff: users.displayName, itemCount: sql<number>`COUNT(${stockTransferItems.id})`, quantityTotal: sql<string>`COALESCE(SUM(${stockTransferItems.quantity}), 0)` })
       .from(stockTransfers).innerJoin(users, eq(users.id, stockTransfers.createdBy)).leftJoin(stockTransferItems, eq(stockTransferItems.transferId, stockTransfers.id))
       .groupBy(stockTransfers.id, users.displayName).orderBy(desc(stockTransfers.createdAt)).limit(50),
   ]);
@@ -59,7 +59,7 @@ export default async function StoresPage() {
     </div>
     <section className="card mt-5 overflow-hidden">
       <div className="border-b border-slate-100 px-4 py-4"><h2 className="section-title">Transfer history</h2><p className="section-subtitle">A record of the person, source, destination and time of each transfer.</p></div>
-      {transferRows.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>Reference</th><th>From</th><th>To</th><th>Items</th><th>Recorded by</th><th>Date & time</th></tr></thead><tbody>{transferRows.map(({ transfer, staff, itemCount }) => <tr key={transfer.id}><td className="font-bold">{transfer.reference}</td><td>{storeMap.get(transfer.fromStoreId) ?? "—"}</td><td>{storeMap.get(transfer.toStoreId) ?? "—"}</td><td>{itemCount}</td><td>{staff}</td><td>{new Date(transfer.createdAt).toLocaleString("en-TZ", { timeZone: "Africa/Dar_es_Salaam" })}</td></tr>)}</tbody></table></div> : <p className="px-4 py-10 text-center text-sm text-slate-500">No stock transfers recorded yet.</p>}
+      {transferRows.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>Reference</th><th>From</th><th>To</th><th>Items</th><th>Quantity</th><th>Recorded by</th><th>Date & time</th></tr></thead><tbody>{transferRows.map(({ transfer, staff, itemCount }) => <tr key={transfer.id}><td className="font-bold">{transfer.reference}</td><td>{storeMap.get(transfer.fromStoreId) ?? "—"}</td><td>{storeMap.get(transfer.toStoreId) ?? "—"}</td><td>{itemCount}</td><td>{Number(transferRows.find((row) => row.transfer.id === transfer.id)?.quantityTotal ?? 0).toLocaleString()}</td><td>{staff}</td><td>{new Date(transfer.createdAt).toLocaleString("en-TZ", { timeZone: "Africa/Dar_es_Salaam" })}</td></tr>)}</tbody></table></div> : <p className="px-4 py-10 text-center text-sm text-slate-500">No stock transfers recorded yet.</p>}
     </section>
     <section className="card mt-5 overflow-hidden">
       <div className="border-b border-slate-100 px-4 py-4"><h2 className="section-title">Branch directory</h2><p className="section-subtitle">Every branch has its own stock store.</p></div>
