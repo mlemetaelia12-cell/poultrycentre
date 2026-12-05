@@ -45,13 +45,13 @@ export async function getSession(): Promise<SessionUser | null> {
   const db = getDb();
   const result = await db.select({
     sessionId: sessions.id, userId: users.id, username: users.username,
-    displayName: users.displayName, role: users.role, language: users.language, forcePasswordChange: users.forcePasswordChange, accessMode: sessions.accessMode,
+    displayName: users.displayName, role: users.role, language: users.language, forcePasswordChange: users.forcePasswordChange, accessMode: sessions.accessMode, defaultStoreId: users.defaultStoreId,
   }).from(sessions).innerJoin(users, eq(sessions.userId, users.id))
     .where(and(eq(sessions.tokenHash, sha256(token)), gt(sessions.expiresAt, new Date()), eq(users.active, true))).limit(1);
   const found = result[0];
   if (!found) return null;
   await db.update(sessions).set({ lastSeenAt: new Date() }).where(eq(sessions.id, found.sessionId));
-  return { id: found.userId, username: found.username, displayName: found.displayName, role: found.role, language: found.language === "sw" ? "sw" : "en", forcePasswordChange: found.forcePasswordChange, accessMode: found.accessMode, sessionId: found.sessionId };
+  return { id: found.userId, username: found.username, displayName: found.displayName, role: found.role, language: found.language === "sw" ? "sw" : "en", forcePasswordChange: found.forcePasswordChange, accessMode: found.accessMode, sessionId: found.sessionId, defaultStoreId: found.defaultStoreId };
 }
 
 export async function requireUser(): Promise<SessionUser> {
