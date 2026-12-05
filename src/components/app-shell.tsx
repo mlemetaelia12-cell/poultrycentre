@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Search, Bell } from "lucide-react";
 import { and, count, eq, isNull, ne, or } from "drizzle-orm";
 import { getDb } from "@/db";
-import { notifications, discountApprovalRequests } from "@/db/schema";
+import { notifications, discountApprovalRequests, users, stores } from "@/db/schema";
 import type { SessionUser } from "@/lib/types";
 import { Sidebar } from "./sidebar";
 import { Mark } from "./logo";
@@ -11,23 +11,27 @@ import { getLocale, t } from "@/i18n/server";
 import { setLanguageAction } from "@/lib/actions";
 import { FirstRunGuide } from "./first-run-guide";
 import { NotificationRefresh } from "./notification-refresh";
+import { DiscountApprovalPopup } from "./discount-approval-popup";
 
 export async function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
   const locale = await getLocale();
   const dashboardOnly = user.accessMode === "dashboard";
-  const [unreadRows, pendingApprovalRows] = await Promise.all([
+  const [unreadRows, pendingDiscounts] = await Promise.all([
     getDb().select({ total: count() }).from(notifications).where(and(
       isNull(notifications.readAt),
       or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, user.id)),
       or(isNull(notifications.recordType), ne(notifications.recordType, "discount_approval")),
     )),
-    user.role === "owner" ? getDb().select({ total: count() }).from(discountApprovalRequests).where(eq(discountApprovalRequests.status, "pending")) : Promise.resolve([{ total: 0 }]),
+    user.role === "owner" ? getDb().select({ id: discountApprovalRequests.id, cashier: users.displayName, subtotal: discountApprovalRequests.subtotal, discount: discountApprovalRequests.discount, reason: discountApprovalRequests.reason, orderSummary: discountApprovalRequests.orderSummary, createdAt: discountApprovalRequests.createdAt, storeName: stores.name })
+      .from(discountApprovalRequests).innerJoin(users, eq(discountApprovalRequests.cashierId, users.id)).leftJoin(stores, eq(discountApprovalRequests.storeId, stores.id))
+      .where(eq(discountApprovalRequests.status, "pending")).orderBy(discountApprovalRequests.createdAt).limit(30) : Promise.resolve([]),
   ]);
-  const unreadCount = (unreadRows[0]?.total ?? 0) + (pendingApprovalRows[0]?.total ?? 0);
+  const unreadCount = (unreadRows[0]?.total ?? 0) + pendingDiscounts.length;
   return (
     <div className="min-h-screen bg-canvas lg:flex">
       <Sidebar role={user.role} displayName={user.displayName} dashboardOnly={dashboardOnly} />
       <NotificationRefresh initialCount={unreadCount} enabled={user.role === "owner" || user.role === "cashier"} />
+      {user.role === "owner" && <DiscountApprovalPopup requests={pendingDiscounts} locale={locale} />}
     <FirstRunGuide userId={user.id} language={locale} />
       <div className="min-w-0 flex-1">
         <header className="no-print sticky top-0 z-30 flex min-h-[68px] items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-3 backdrop-blur-md sm:px-7">
