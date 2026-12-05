@@ -1,4 +1,5 @@
 import { asc, eq } from "drizzle-orm";
+import Link from "next/link";
 import { CalendarClock, PackageSearch, SlidersHorizontal } from "lucide-react";
 import { getDb } from "@/db";
 import { batches, products } from "@/db/schema";
@@ -8,19 +9,43 @@ import { ActionForm } from "@/components/action-form";
 import { adjustStockAction } from "@/lib/actions";
 import { dateOnly, money, number, todayDateTz } from "@/lib/format";
 
-export default async function InventoryPage() {
+export default async function InventoryPage({ searchParams }: { searchParams: Promise<{ filter?: string }> }) {
   const db = getDb();
   const [batchRows, productRows] = await Promise.all([
-    db.select({ batch: batches, product: products.name, sku: products.sku }).from(batches).innerJoin(products, eq(products.id, batches.productId)).orderBy(asc(batches.expiryDate)).limit(500),
-    db.select({ id: products.id, name: products.name, sku: products.sku }).from(products).where(eq(products.active, true)).orderBy(asc(products.name)),
+    db.select({ batch: batches, product: products.name, sku: products.sku }).from(batches).innerJoin(products, eq(products.id, batches.productId)).orderBy(asc(batches.expiryDate)),
+    db.select({ id: products.id, name: products.name, sku: products.sku, baseUnit: products.baseUnit, reorderLevel: products.reorderLevel }).from(products).where(eq(products.active, true)).orderBy(asc(products.name)),
   ]);
   const today = todayDateTz();
+  const { filter } = await searchParams;
+  const stockByProduct = new Map<string, number>();
+  for (const row of batchRows) {
+    if (row.batch.expiryDate >= today && Number(row.batch.quantityRemaining) > 0) {
+      stockByProduct.set(row.batch.productId, (stockByProduct.get(row.batch.productId) ?? 0) + Number(row.batch.quantityRemaining));
+    }
+  }
+  const lowStockProducts = productRows
+    .map((product) => ({ ...product, stock: stockByProduct.get(product.id) ?? 0, reorder: Number(product.reorderLevel) }))
+    .filter((product) => product.reorder > 0 && product.stock <= product.reorder);
   const activeStock = batchRows.filter((row) => Number(row.batch.quantityRemaining) > 0 && row.batch.expiryDate >= today);
   const expiring = activeStock.filter((row) => row.batch.expiryDate <= new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10));
   const expired = batchRows.filter((row) => Number(row.batch.quantityRemaining) > 0 && row.batch.expiryDate < today);
   return <>
     <PageHeader title="Inventory & batch control" description="Every batch is tracked independently. POS uses first-expiry-first-out (FEFO) and rejects expired batches." />
     <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4"><div className="card p-4"><p className="text-xs text-slate-500">Active batches</p><p className="mt-2 text-2xl font-extrabold text-slate-800">{activeStock.length}</p></div><div className="card p-4"><p className="text-xs text-slate-500">Expiring within 90 days</p><p className="mt-2 text-2xl font-extrabold text-amber-700">{expiring.length}</p></div><div className="card p-4"><p className="text-xs text-slate-500">Expired with stock</p><p className="mt-2 text-2xl font-extrabold text-red-700">{expired.length}</p></div><div className="card p-4"><p className="text-xs text-slate-500">Product records</p><p className="mt-2 text-2xl font-extrabold text-slate-800">{productRows.length}</p></div></div>
+    {filter === "low-stock" && <section className="card mb-5 p-4 sm:p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div><h2 className="section-title">Low-stock products</h2><p className="section-subtitle">Products whose sellable stock is at or below their reorder level.</p></div>
+        <Link href="/inventory" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700">Show all inventory</Link>
+      </div>
+      {lowStockProducts.length ? <DataTable headers={["Product", "SKU", "Available stock", "Reorder level", "Base unit", "Status"]} rows={lowStockProducts.map((product) => [
+        <span key={product.id} className="font-semibold">{product.name}</span>,
+        product.sku,
+        number(product.stock, 3),
+        number(product.reorder, 3),
+        product.baseUnit,
+        <span key={product.id + "-status"} className="badge badge-amber">Reorder now</span>,
+      ])} /> : <p className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">No products are currently below their reorder level.</p>}
+    </section>}
     <section className="card mb-5 p-4 sm:p-6"><div className="mb-4 flex items-center gap-2"><SlidersHorizontal size={18} className="text-forest-700" /><div><h2 className="section-title">Record stock adjustment</h2><p className="section-subtitle">Use for verified corrections, damage, expiry or loss. Every adjustment is retained in stock history and audit logs.</p></div></div>
       <ActionForm action={adjustStockAction} submitLabel="Record adjustment" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <div><label className="field-label">Product *</label><select name="productId" className="field" required defaultValue=""><option value="" disabled>Select product</option>{productRows.map((product) => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}</select></div>
