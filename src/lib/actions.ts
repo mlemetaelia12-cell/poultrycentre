@@ -315,6 +315,7 @@ type DiscountApprovalPayload = {
   paymentLines: Array<{ method: string; amount: number; reference?: string }>;
   saleType: "retail" | "wholesale";
   saleDate: string;
+  warehouse: { id: string; name: string };
   discount: number;
   reason: string;
   customer: { id: string | null; name: string | null; phone: string | null };
@@ -331,6 +332,7 @@ function buildDiscountFingerprint(actorId: string, values: {
   draftOrderId: string;
   dueDate: string;
   saleDate: string;
+  warehouseId: string;
   saleType: "retail" | "wholesale";
   discount: number;
   notes: string;
@@ -354,6 +356,8 @@ export async function createDiscountApprovalRequestAction(_previous: ActionState
   const draftOrderId = safeText(formData.get("draftOrderId"), 36);
   const dueDate = safeText(formData.get("dueDate"), 10);
   const saleDate = safeText(formData.get("saleDate"), 10);
+  const warehouseId = safeText(formData.get("warehouseId"), 36);
+  if (!uuidSchema.safeParse(warehouseId).success) return { error: "Choose the shop where this sale will be recorded." };
   const saleType = formData.get("saleType") === "wholesale" ? "wholesale" as const : "retail" as const;
   const discount = safeNumber(formData.get("discount"), 0);
   const discountReason = safeText(formData.get("discountReason"), 500);
@@ -362,10 +366,12 @@ export async function createDiscountApprovalRequestAction(_previous: ActionState
   if (discountReason.length < 5) return { error: "Explain why the customer is requesting this discount." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(saleDate) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) return { error: "Choose a valid sale date." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
-  const values = { lines, paymentLines, customerId, newCustomerName, newCustomerPhone, draftOrderId, dueDate, saleDate, saleType, discount, notes, discountReason };
+  const values = { lines, paymentLines, customerId, newCustomerName, newCustomerPhone, draftOrderId, dueDate, saleDate, warehouseId, saleType, discount, notes, discountReason };
   const fingerprint = buildDiscountFingerprint(actor.id, values);
   const db = getDb();
   try {
+    const [shop] = await db.select({ id: warehouses.id, name: warehouses.name }).from(warehouses).where(and(eq(warehouses.id, warehouseId), eq(warehouses.locationType, "shop"), eq(warehouses.active, true))).limit(1);
+    if (!shop) return { error: "Choose an active shop for this sale." };
     const [pendingRequest] = await db.select().from(discountApprovalRequests)
       .where(and(eq(discountApprovalRequests.requestedBy, actor.id), eq(discountApprovalRequests.fingerprint, fingerprint), eq(discountApprovalRequests.status, "pending")))
       .orderBy(desc(discountApprovalRequests.createdAt)).limit(1);
@@ -382,6 +388,7 @@ export async function createDiscountApprovalRequestAction(_previous: ActionState
       paymentLines,
       saleType,
       saleDate,
+      warehouse: shop,
       discount,
       reason: discountReason,
       customer: { id: customerId || null, name: customer?.name ?? (newCustomerName || null), phone: customer?.phone ?? (newCustomerPhone || null) },
@@ -647,6 +654,8 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
   const saleDate = safeText(formData.get("saleDate"), 10);
+  const warehouseId = safeText(formData.get("warehouseId"), 36);
+  if (!uuidSchema.safeParse(warehouseId).success) return { error: "Choose the shop where this sale will be recorded." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(saleDate) || Number.isNaN(Date.parse(`${saleDate}T00:00:00Z`)) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) {
     return { error: "Choose a valid sale date that is today or earlier." };
   }
@@ -663,7 +672,7 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
   const notes = safeText(formData.get("notes"), 1000);
   const saleFingerprint = buildDiscountFingerprint(actor.id, {
     lines, paymentLines, customerId, newCustomerName, newCustomerPhone, draftOrderId,
-    dueDate, saleDate, saleType, discount, notes, discountReason,
+    dueDate, saleDate, warehouseId, saleType, discount, notes, discountReason,
   });
   const fingerprint = sha256(JSON.stringify({ saleFingerprint, discountApprovalId: discount > 0 ? discountApprovalId : null }));
 
@@ -726,6 +735,10 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
         }
       }
 
+      const [sellingShop] = await tx.select().from(warehouses)
+        .where(and(eq(warehouses.id, warehouseId), eq(warehouses.locationType, "shop"), eq(warehouses.active, true)))
+        .for("update").limit(1);
+      if (!sellingShop) throw new Error("Choose an active shop before completing the sale.");
       let discountApproverId: string | null = null;
       let discountApprovalRequestId: string | null = null;
       if (discount > 0 && actor.role === "cashier") {
@@ -771,7 +784,7 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
       for (const line of saleCalc) requiredByProduct.set(line.productId, (requiredByProduct.get(line.productId) ?? 0) + line.baseQuantity);
       for (const [productId, requiredQuantity] of requiredByProduct) {
         const [product] = await tx.select({ name: products.name }).from(products).where(eq(products.id, productId)).limit(1);
-        const batchesAvailable = await tx.select().from(batches).where(and(eq(batches.productId, productId), gt(batches.quantityRemaining, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
+        const batchesAvailable = await tx.select().from(batches).where(and(eq(batches.productId, productId), eq(batches.warehouseId, warehouseId), gt(batches.quantityRemaining, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
         const totalAvailable = batchesAvailable.reduce((sum, batch) => sum + Number(batch.quantityRemaining), 0);
         if (totalAvailable + 0.000001 < requiredQuantity) throw new Error(`Insufficient unexpired stock for ${product?.name ?? "a selected product"}. Available: ${totalAvailable}.`);
       }
@@ -827,14 +840,14 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
       }
       const receiptNumber = `PC-${saleDate.replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
       const [sale] = await tx.insert(sales).values({
-        receiptNumber, customerId: saleCustomerId || null, saleDate, saleType, subtotal: (subtotalCents / 100).toFixed(2), discount: (discountCents / 100).toFixed(2),
+        receiptNumber, customerId: saleCustomerId || null, saleDate, warehouseId, saleType, subtotal: (subtotalCents / 100).toFixed(2), discount: (discountCents / 100).toFixed(2),
         total: (totalCents / 100).toFixed(2), amountPaid: (paidCents / 100).toFixed(2), balanceDue: (dueCents / 100).toFixed(2),
         status: dueCents === 0 ? "completed" : paidCents === 0 ? "credit" : "partial", notes: notes || null, createdBy: actor.id,
       }).returning({ id: sales.id });
 
       for (const line of saleCalc) {
         let remaining = line.baseQuantity;
-        const available = await tx.select().from(batches).where(and(eq(batches.productId, line.productId), gt(batches.quantityRemaining, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
+        const available = await tx.select().from(batches).where(and(eq(batches.productId, line.productId), eq(batches.warehouseId, warehouseId), gt(batches.quantityRemaining, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
         let remainingLineCents = line.lineCents;
         let remainingDiscountCents = line.discountCents;
         for (const batch of available) {
@@ -847,7 +860,7 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
           const grossLineCents = isFinalAllocation ? remainingLineCents : Math.min(remainingLineCents, Math.round(line.lineCents * lineFraction));
           const discountShareCents = isFinalAllocation ? remainingDiscountCents : Math.min(remainingDiscountCents, Math.round(line.discountCents * lineFraction));
           await tx.insert(saleItems).values({ saleId: sale.id, productId: line.productId, batchId: batch.id, unitName: line.unitName, quantity: (line.quantity * lineFraction).toFixed(3), baseQuantity: take.toFixed(3), unitPrice: (toCents(line.unitPrice) / 100).toFixed(2), unitCost: batch.unitCost, lineTotal: (grossLineCents / 100).toFixed(2), discountAmount: (discountShareCents / 100).toFixed(2) });
-          await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "sale", quantity: (-take).toFixed(3), referenceType: "sale", referenceId: sale.id, actorId: actor.id, reason: `Receipt ${receiptNumber}` });
+          await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, warehouseId, movementType: "sale", quantity: (-take).toFixed(3), referenceType: "sale", referenceId: sale.id, actorId: actor.id, reason: `Receipt ${receiptNumber}` });
           remainingLineCents -= grossLineCents;
           remainingDiscountCents -= discountShareCents;
           remaining -= take;
