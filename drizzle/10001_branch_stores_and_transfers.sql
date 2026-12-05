@@ -61,7 +61,7 @@ INSERT INTO stores (id, name, store_type)
 VALUES ('00000000-0000-4000-8000-000000000001', 'Main Store', 'main')
 ON CONFLICT (store_type) WHERE store_type = 'main' DO NOTHING;
 
-UPDATE users SET default_store_id = '00000000-0000-4000-8000-000000000001' WHERE role = 'cashier' AND default_store_id IS NULL;
+UPDATE users SET default_store_id = '00000000-0000-4000-8000-000000000001' WHERE role IN ('cashier', 'stock_attendant') AND default_store_id IS NULL;
 
 INSERT INTO store_stock (store_id, batch_id, quantity)
 SELECT '00000000-0000-4000-8000-000000000001', id, quantity_remaining
