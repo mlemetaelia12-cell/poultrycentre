@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { and, asc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { customers, payments, products, saleItems, sales, users } from "@/db/schema";
 import { requirePermission } from "@/lib/auth";
@@ -9,15 +9,12 @@ import { money, todayDateTz, dateTime } from "@/lib/format";
 import { PrintReportButton } from "@/components/print-report-button";
 
 const validDate = (value: string | undefined) => Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime()));
-const startOfDay = (value: string) => new Date(`${value}T00:00:00+03:00`);
 
 export default async function DailyReportPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
   await requirePermission("reports:read");
   const locale = await getLocale();
   const params = await searchParams;
   const day = validDate(params.date) ? params.date! : todayDateTz();
-  const start = startOfDay(day);
-  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
   const db = getDb();
   const rows = await db.select({ sale: sales, customer: customers.name, cashier: users.displayName })
     .from(sales).leftJoin(customers, eq(sales.customerId, customers.id)).innerJoin(users, eq(sales.createdBy, users.id))
@@ -36,7 +33,7 @@ export default async function DailyReportPage({ searchParams }: { searchParams: 
   const totalDiscount = validSales.reduce((sum, row) => sum + Number(row.sale.discount), 0);
   const totalPaid = validSales.reduce((sum, row) => sum + Number(row.sale.amountPaid), 0);
   const totalBalance = validSales.reduce((sum, row) => sum + Number(row.sale.balanceDue), 0);
-  const fmtDate = new Intl.DateTimeFormat(locale === "sw" ? "sw-TZ" : "en-TZ", { dateStyle: "full", timeZone: "Africa/Dar_es_Salaam" }).format(start);
+  const fmtDate = new Intl.DateTimeFormat(locale === "sw" ? "sw-TZ" : "en-TZ", { dateStyle: "full", timeZone: "Africa/Dar_es_Salaam" }).format(new Date(`${day}T00:00:00+03:00`));
   return <>
     <div className="no-print mb-5 flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-xl font-extrabold text-slate-900">{t(locale, "dailyReport")}</h1><p className="mt-1 text-sm text-slate-500">{fmtDate} · {locale === "sw" ? "Saa za Tanzania" : "Tanzania time"}</p></div><div className="flex flex-wrap gap-2"><Link href="/sales/history" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700">{locale === "sw" ? "Rudi historia" : "Back to history"}</Link><PrintReportButton label={locale === "sw" ? "Chapisha / Hifadhi PDF" : "Print / Save PDF"} /></div></div>
     <section className="daily-report print-area mx-auto max-w-[1100px] rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-7">
