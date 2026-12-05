@@ -434,6 +434,7 @@ const fingerprint = sha256(JSON.stringify({
   lines,
   paymentLines,
   customerId,
+  saleDate,
   newCustomerName,
   newCustomerPhone,
   newCustomerCreditLimit,
