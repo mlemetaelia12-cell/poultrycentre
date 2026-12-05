@@ -11,7 +11,7 @@ import { getDb } from "@/db";
 import {
   authAttempts, auditLogs, batches, businessSettings, cashierShifts, categories, customers, debtTransactions, operationRequests,
   expenses, notifications, paymentAllocations, payments, products, purchaseItems, purchasePayments, purchases, saleItems, sales, sessions,
-  quarantinedStock, stockMovements, suppliers, unitConversions, users, exchanges, draftOrders, draftOrderItems,
+  quarantinedStock, stockMovements, suppliers, unitConversions, users, exchanges, draftOrders, draftOrderItems, discountApprovalRequests,
 } from "@/db/schema";
 import { createSession, getSession, isMobileUserAgent, requestMeta, SESSION_COOKIE, sha256 } from "./auth";
 import { requirePermission, requireUser } from "./auth";
@@ -843,6 +843,84 @@ export async function adjustStockAction(_previous: ActionState, formData: FormDa
     revalidatePath("/inventory"); revalidatePath("/dashboard"); revalidatePath("/notifications");
     return { success: "Stock adjustment recorded." };
   } catch (error) { return { error: error instanceof Error ? error.message : "Stock adjustment failed." }; }
+}
+
+export async function requestDiscountApprovalAction(formData: FormData): Promise<{ error?: string; requestId?: string; success?: string }> {
+  const actor = await requirePermission("sales:write", true);
+  if (actor.role !== "cashier") return { error: "Discount approval requests are for cashier accounts only." };
+  let lines: z.infer<typeof saleLineSchema>;
+  let paymentLines: z.infer<typeof salePaymentsSchema>;
+  try {
+    lines = parseJson(formData.get("items"), saleLineSchema);
+    paymentLines = parseJson(formData.get("payments"), salePaymentsSchema);
+  } catch (error) { return { error: error instanceof Error ? error.message : "Sale details are invalid." }; }
+  const subtotalCents = lines.reduce((sum, line) => sum + Math.round(line.quantity * line.unitPrice * 100), 0);
+  const discount = safeNumber(formData.get("discount"), 0);
+  const reason = safeText(formData.get("discountReason"), 500);
+  if (!subtotalCents || discount <= 0 || discount * 100 > subtotalCents) return { error: "Enter a valid discount amount." };
+  if (reason.length < 3) return { error: "Explain why the discount is needed." };
+  const customerId = safeText(formData.get("customerId"), 36);
+  const newCustomerName = safeText(formData.get("newCustomerName"), 180);
+  const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
+  const newCustomerCreditLimit = safeNumber(formData.get("newCustomerCreditLimit"), 0);
+  const draftOrderId = safeText(formData.get("draftOrderId"), 36);
+  const dueDate = safeText(formData.get("dueDate"), 10);
+  const saleDate = safeText(formData.get("saleDate"), 10) || todayDateTz();
+  const saleType = formData.get("saleType") === "wholesale" ? "wholesale" : "retail";
+  const notes = safeText(formData.get("notes"), 1000);
+  if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
+  const payload = { actorId: actor.id, lines, paymentLines, customerId, saleDate, newCustomerName, newCustomerPhone, newCustomerCreditLimit, draftOrderId, dueDate, saleType, discount, notes };
+  const fingerprint = sha256(JSON.stringify(payload));
+  const db = getDb();
+  const [owner] = await db.select({ id: users.id }).from(users).where(and(eq(users.role, "owner"), eq(users.active, true))).limit(1);
+  if (!owner) return { error: "No active owner account is configured to approve discounts." };
+  try {
+    const [request] = await db.insert(discountApprovalRequests).values({
+      cashierId: actor.id, subtotal: (subtotalCents / 100).toFixed(2), discount: discount.toFixed(2),
+      reason, fingerprint, orderSummary: lines.map((line) => ({ productId: line.productId, quantity: line.quantity, unitName: line.unitName, unitPrice: line.unitPrice })),
+      salePayload: payload,
+    }).returning({ id: discountApprovalRequests.id });
+    await db.insert(notifications).values({
+      type: "discount", title: "Discount approval requested",
+      message: `${actor.displayName} requested a ${discount.toFixed(2)} discount. Reason: ${reason}`,
+      recordType: "discount_approval", recordId: request.id, recipientUserId: owner.id,
+    });
+    await writeAudit(actor.id, "discount.request", "discount_approval", request.id, { discount, subtotal: subtotalCents / 100 });
+    revalidatePath("/dashboard"); revalidatePath("/notifications");
+    return { requestId: request.id, success: "Discount request sent to the owner." };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Could not send discount request." };
+  }
+}
+
+export async function getDiscountApprovalStatusAction(requestId: string): Promise<{ status?: string; error?: string }> {
+  const actor = await requireUser();
+  if (!uuidSchema.safeParse(requestId).success) return { error: "Invalid approval reference." };
+  const [request] = await getDb().select({ status: discountApprovalRequests.status, cashierId: discountApprovalRequests.cashierId })
+    .from(discountApprovalRequests).where(eq(discountApprovalRequests.id, requestId)).limit(1);
+  if (!request || (request.cashierId !== actor.id && actor.role !== "owner")) return { error: "Approval request not found." };
+  return { status: request.status };
+}
+
+export async function decideDiscountApprovalAction(formData: FormData): Promise<void> {
+  const actor = await requireUser();
+  if (actor.role !== "owner") throw new Error("Only the owner can approve or decline discounts.");
+  const requestId = safeText(formData.get("requestId"), 36);
+  const decision = formData.get("decision");
+  if (!uuidSchema.safeParse(requestId).success || (decision !== "approved" && decision !== "declined")) return;
+  const db = getDb();
+  const [request] = await db.update(discountApprovalRequests)
+    .set({ status: decision, approverId: actor.id, decidedAt: new Date() })
+    .where(and(eq(discountApprovalRequests.id, requestId), eq(discountApprovalRequests.status, "pending")))
+    .returning({ id: discountApprovalRequests.id, cashierId: discountApprovalRequests.cashierId, discount: discountApprovalRequests.discount });
+  if (!request) return;
+  await db.insert(notifications).values({
+    type: "discount", title: decision === "approved" ? "Discount approved" : "Discount declined",
+    message: decision === "approved" ? `Your discount request for ${request.discount} was approved. Return to POS to complete the sale.` : `Your discount request for ${request.discount} was declined. Contact the owner if you need clarification.`,
+    recordType: "discount_approval", recordId: request.id, recipientUserId: request.cashierId,
+  });
+  await writeAudit(actor.id, `discount.${decision}`, "discount_approval", request.id, { cashierId: request.cashierId });
+  revalidatePath("/dashboard"); revalidatePath("/notifications");
 }
 
 export async function markNotificationReadAction(formData: FormData) {
