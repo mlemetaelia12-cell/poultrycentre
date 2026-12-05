@@ -9,6 +9,7 @@ import { money } from "@/lib/format";
 import { getLocale, t } from "@/i18n/server";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
+import { DiscountApprovalInbox } from "@/components/discount-approval-inbox";
 
 export default async function DashboardPage() {
   const user = await requireUser();
@@ -33,6 +34,8 @@ export default async function DashboardPage() {
     <PageHeader title={sw ? "Muhtasari wa biashara" : "Business overview"}
       description={sw ? "Picha ya haraka ya kinachoendelea kwenye biashara yako." : "A live snapshot of what is happening across your business."}
       action={<span className="rounded-full bg-forest-50 px-3 py-1.5 text-[11px] font-semibold text-forest-700">{today}</span>} />
+
+    {user.role === "owner" && <DiscountApprovalInbox locale={locale} />}
 
     <section className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
       {data.showSales && <StatCard label={t(locale, "todaySales")} value={money(data.todaySales)} icon={<ReceiptText size={18} />} />}
