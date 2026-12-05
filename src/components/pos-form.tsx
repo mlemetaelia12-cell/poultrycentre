@@ -2,7 +2,7 @@
 
 import { useActionState, useCallback, useEffect, useMemo, useState } from "react";
 import type { ActionState } from "@/lib/actions";
-import { createSaleAction, saveDraftOrderAction } from "@/lib/actions";
+import { createSaleAction, saveDraftOrderAction, requestDiscountApprovalAction, getDiscountApprovalStatusAction } from "@/lib/actions";
 import { money } from "@/lib/format";
 import type { Locale } from "@/i18n/messages";
 import { t } from "@/i18n/messages";
@@ -25,6 +25,22 @@ const paymentOptions = [{ value: "cash", en: "Cash", sw: "Taslimu" }, { value: "
 
 export function PosForm({ products, customers, locale = "en", initialDraft }: { products: Product[]; customers: Customer[]; locale?: Locale; initialDraft?: InitialDraft }) {
   const [state, formAction, pending] = useActionState(createSaleAction, {} as ActionState);
+  const [approvalState, approvalFormAction, approvalPending] = useActionState(requestDiscountApprovalAction, {} as { error?: string; success?: string; requestId?: string });
+  const [approvedRequestId, setApprovedRequestId] = useState("");
+  const [approvalStatus, setApprovalStatus] = useState("");
+  useEffect(() => {
+    if (!approvalState.requestId) return;
+    let active = true;
+    const check = async () => {
+      const result = await getDiscountApprovalStatusAction(approvalState.requestId!);
+      if (!active || !result.status) return;
+      setApprovalStatus(result.status);
+      setApprovedRequestId(result.status === "approved" ? approvalState.requestId! : "");
+    };
+    void check();
+    const timer = setInterval(() => { void check(); }, 4000);
+    return () => { active = false; clearInterval(timer); };
+  }, [approvalState.requestId]);
   const [draftState, draftFormAction, draftPending] = useActionState(saveDraftOrderAction, {} as ActionState);
   const [draftOrderId, setDraftOrderId] = useState("");
   useEffect(() => { if (draftState.draftOrderId) setDraftOrderId(draftState.draftOrderId); }, [draftState.draftOrderId]);
@@ -129,7 +145,7 @@ const [approverPassword, setApproverPassword] = useState("");
     <input type="hidden" name="draftOrderId" value={draftOrderId} />
     <input type="hidden" name="items" value={JSON.stringify(cart.map(({ productId, quantity, unitName, unitPrice }) => ({ productId, quantity, unitName, unitPrice })))} />
     <input type="hidden" name="payments" value={JSON.stringify(payments.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: Number(p.amount), reference: p.reference })))} />
-    <input type="hidden" name="saleType" value={saleType} /><input type="hidden" name="customerId" value={customerId} /><input type="hidden" name="newCustomerName" value={newCustomerName} /><input type="hidden" name="newCustomerPhone" value={newCustomerPhone} /><input type="hidden" name="newCustomerCreditLimit" value={newCustomerCreditLimit} /><input type="hidden" name="dueDate" value={dueDate} /><input type="hidden" name="saleDate" value={saleDate} /><input type="hidden" name="discount" value={discount} /><input type="hidden" name="notes" value={notes} />
+    <input type="hidden" name="saleType" value={saleType} /><input type="hidden" name="customerId" value={customerId} /><input type="hidden" name="newCustomerName" value={newCustomerName} /><input type="hidden" name="newCustomerPhone" value={newCustomerPhone} /><input type="hidden" name="newCustomerCreditLimit" value={newCustomerCreditLimit} /><input type="hidden" name="approvalRequestId" value={approvedRequestId} /><input type="hidden" name="dueDate" value={dueDate} /><input type="hidden" name="saleDate" value={saleDate} /><input type="hidden" name="discount" value={discount} /><input type="hidden" name="notes" value={notes} />
     <div className="card flex flex-wrap items-center justify-between gap-3 p-4"><div><label className="field-label" htmlFor="pos-sale-date">{sw ? "Tarehe ya mauzo" : "Sale date"}</label><p className="text-[11px] text-slate-500">{sw ? "Chagua siku ambayo mauzo haya yalifanyika." : "Choose the date this sale actually took place."}</p></div><input id="pos-sale-date" className="field w-full sm:w-auto" type="date" max={new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Dar_es_Salaam" })} value={saleDate} onChange={(event) => setSaleDate(event.target.value)} required /></div>\n      <div className="grid gap-4 xl:grid-cols-[1.5fr_1fr]">
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="section-title">{sw ? "Tengeneza mauzo" : "Build sale"}</h2><p className="section-subtitle">{sw ? "Tafuta bidhaa kwa jina, SKU au barcode, kisha ongeza kwenye oda." : "Find a product by name, SKU or barcode, then add it to the order."}</p></div><div className="inline-flex rounded-xl bg-slate-100 p-1"><button type="button" onClick={() => changeSaleType("retail")} className={`rounded-lg px-4 py-2 text-xs font-semibold ${saleType === "retail" ? "bg-white text-forest-800 shadow-sm" : "text-slate-500"}`}>{sw ? "Bei ya rejareja" : "Retail"}</button><button type="button" onClick={() => changeSaleType("wholesale")} className={`rounded-lg px-4 py-2 text-xs font-semibold ${saleType === "wholesale" ? "bg-white text-forest-800 shadow-sm" : "text-slate-500"}`}>{sw ? "Bei ya jumla" : "Wholesale"}</button></div></div>
@@ -166,38 +182,16 @@ const [approverPassword, setApproverPassword] = useState("");
 {Number(discount) > 0 && (
   <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3">
     <div>
-      <h3 className="text-sm font-bold text-amber-900">
-        {sw ? "Idhini ya Owner / Manager" : "Owner / Manager Approval"}
-      </h3>
-      <p className="mt-1 text-xs text-amber-800">
-        {sw
-          ? "Cashier: Ingiza username na password za Owner au Manager ili kuomba idhini ya punguzo."
-          : "Cashier: Enter the Owner or Manager username and password to request discount approval."}
-      </p>
+      <h3 className="text-sm font-bold text-amber-900">{sw ? "Idhini ya punguzo" : "Discount approval"}</h3>
+      <p className="mt-1 text-xs text-amber-800">{sw ? "Tuma ombi kwa Owner. Owner ataona taarifa za oda na ataidhinisha kupitia dashboard yake, hata akiwa kwenye simu." : "Send the request to the Owner. They can review and approve it from their dashboard, including on mobile."}</p>
     </div>
-
-    <div>
-      <label className="field-label">Username</label>
-      <input
-        className="field"
-        name="approverUsername"
-        autoComplete="off"
-        value={approverUsername}
-        onChange={(e) => setApproverUsername(e.target.value)}
-      />
-    </div>
-
-    <div>
-      <label className="field-label">Password</label>
-      <input
-        className="field"
-        type="password"
-        name="approverPassword"
-        autoComplete="new-password"
-        value={approverPassword}
-        onChange={(e) => setApproverPassword(e.target.value)}
-      />
-    </div>
+    <div><label className="field-label">{sw ? "Sababu ya punguzo" : "Reason for discount"}</label><textarea className="field" name="discountReason" rows={2} value={discountReason} onChange={(e) => setDiscountReason(e.target.value)} maxLength={500} placeholder={sw ? "Eleza kwa nini punguzo linahitajika..." : "Explain why this discount is needed..."}/></div>
+    {approvalState.error && <p role="alert" className="text-xs font-semibold text-red-700">{approvalState.error}</p>}
+    {approvalState.success && <p className="text-xs font-semibold text-forest-800">{approvalState.success}</p>}
+    {approvalStatus === "pending" && <p className="text-xs font-semibold text-amber-900">{sw ? "Ombi limetumwa. Inasubiri Owner..." : "Request sent. Waiting for the Owner..."}</p>}
+    {approvalStatus === "declined" && <p className="text-xs font-semibold text-red-700">{sw ? "Ombi limekataliwa. Wasiliana na Owner." : "Request declined. Contact the Owner."}</p>}
+    {approvedRequestId && <p className="text-xs font-bold text-emerald-800">{sw ? "Punguzo limeidhinishwa. Sasa unaweza kukamilisha mauzo." : "Discount approved. You can now complete the sale."}</p>}
+    {!approvedRequestId && approvalStatus !== "pending" && <button type="submit" formAction={approvalFormAction} disabled={approvalPending || !discountReason.trim() || cart.length === 0} className="min-h-11 rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{approvalPending ? (sw ? "Inatuma..." : "Sending...") : (sw ? "Omba idhini ya Owner" : "Request Owner approval")}</button>}
   </div>
 )}
           <div><label className="field-label">{t(locale, "deliveryNotes")}</label><textarea className="field" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={locale === "sw" ? "Mfano: Moshi, stendi ya mabasi; tuma kwa basi la saa 10..." : "Example: Moshi bus stand; send by the 10 AM bus..."} /><p className="mt-1 text-[10px] leading-4 text-slate-500">{t(locale, "deliveryHelp")}</p></div>
