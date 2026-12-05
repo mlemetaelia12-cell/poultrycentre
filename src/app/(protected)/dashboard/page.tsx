@@ -4,10 +4,6 @@ import {
   Coins, Package, ReceiptText, ShoppingCart, TrendingUp, Wallet,
 } from "lucide-react";
 import { getDashboardData } from "@/lib/dashboard-data";
-import { getDb } from "@/db";
-import { discountApprovalRequests, users, stores } from "@/db/schema";
-import { desc, eq } from "drizzle-orm";
-import { DiscountApprovalPopup } from "@/components/discount-approval-popup";
 import { requireUser } from "@/lib/auth";
 import { money } from "@/lib/format";
 import { getLocale, t } from "@/i18n/server";
@@ -16,10 +12,7 @@ import { StatCard } from "@/components/stat-card";
 
 export default async function DashboardPage() {
   const user = await requireUser();
-  const [data, locale, pendingDiscounts] = await Promise.all([
-    getDashboardData(user.role, user.id), getLocale(),
-    user.role === "owner" ? getDb().select({ id: discountApprovalRequests.id, cashier: users.displayName, subtotal: discountApprovalRequests.subtotal, discount: discountApprovalRequests.discount, reason: discountApprovalRequests.reason, orderSummary: discountApprovalRequests.orderSummary, createdAt: discountApprovalRequests.createdAt, storeName: stores.name }).from(discountApprovalRequests).innerJoin(users, eq(discountApprovalRequests.cashierId, users.id)).leftJoin(stores, eq(discountApprovalRequests.storeId, stores.id)).where(eq(discountApprovalRequests.status, "pending")).orderBy(desc(discountApprovalRequests.createdAt)).limit(30) : Promise.resolve([]),
-  ]);
+  const [data, locale] = await Promise.all([getDashboardData(user.role, user.id), getLocale()]);
   const sw = locale === "sw";
   const ownerView = data.showFinancials;
   const today = new Intl.DateTimeFormat(sw ? "sw-TZ" : "en-TZ", {
@@ -40,8 +33,6 @@ export default async function DashboardPage() {
     <PageHeader title={sw ? "Muhtasari wa biashara" : "Business overview"}
       description={sw ? "Picha ya haraka ya kinachoendelea kwenye biashara yako." : "A live snapshot of what is happening across your business."}
       action={<span className="rounded-full bg-forest-50 px-3 py-1.5 text-[11px] font-semibold text-forest-700">{today}</span>} />
-
-    {user.role === "owner" && <DiscountApprovalPopup requests={pendingDiscounts} locale={locale} />}
 
     <section className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
       {data.showSales && <StatCard label={t(locale, "todaySales")} value={money(data.todaySales)} icon={<ReceiptText size={18} />} />}
