@@ -141,7 +141,7 @@ const [approverPassword, setApproverPassword] = useState("");
     if (!approvalState.requestId) return;
     setApprovedRequestId("");
     setApprovalStatus("");
-  }, [cart, payments, customerId, newCustomerName, newCustomerPhone, newCustomerCreditLimit, dueDate, saleDate, saleType, discount, notes]);
+  }, [approvalState.requestId, cart, payments, customerId, newCustomerName, newCustomerPhone, newCustomerCreditLimit, dueDate, saleDate, saleType, discount, notes]);
   const selectedCustomer = customers.find((customer) => customer.id === customerId);
   const sw = locale === "sw";
 
