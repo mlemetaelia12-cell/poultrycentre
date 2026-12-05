@@ -810,7 +810,7 @@ export async function adjustStockAction(_previous: ActionState, formData: FormDa
   } catch (error) { return { error: error instanceof Error ? error.message : "Stock adjustment failed." }; }
 }
 
-export async function requestDiscountApprovalAction(formData: FormData): Promise<{ error?: string; requestId?: string; success?: string }> {
+export async function requestDiscountApprovalAction(_previous: { error?: string; requestId?: string; success?: string }, formData: FormData): Promise<{ error?: string; requestId?: string; success?: string }> {
   const actor = await requirePermission("sales:write", true);
   if (actor.role !== "cashier") return { error: "Discount approval requests are for cashier accounts only." };
   let lines: z.infer<typeof saleLineSchema>;
