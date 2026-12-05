@@ -245,12 +245,16 @@ export async function saveDraftOrderAction(_previous: ActionState, formData: For
   }
 
   const draftId = safeText(formData.get("draftOrderId"), 36);
-  const customerId = safeText(formData.get("customerId"), 36);
+  let customerId = safeText(formData.get("customerId"), 36);
+  const newCustomerName = safeText(formData.get("newCustomerName"), 180);
+  const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
+  const newCustomerCreditLimit = safeNumber(formData.get("newCustomerCreditLimit"), 0);
   const draftOrderId = safeText(formData.get("draftOrderId"), 36);
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
 
   if (draftId && !uuidSchema.safeParse(draftId).success) return { error: "Draft order reference is invalid." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
+  if (newCustomerCreditLimit < 0 || newCustomerCreditLimit > 999999999) return { error: "New customer credit limit is invalid." };
   if (!lines.length) return { error: "Add at least one product before saving the draft." };
 
   const customerNameInput = safeText(formData.get("customerName"), 180);
@@ -430,6 +434,9 @@ const fingerprint = sha256(JSON.stringify({
   lines,
   paymentLines,
   customerId,
+  newCustomerName,
+  newCustomerPhone,
+  newCustomerCreditLimit,
   draftOrderId,
   dueDate,
   saleType,
@@ -583,7 +590,12 @@ if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
       const paidCents = paymentLines.reduce((sum, item) => sum + toCents(item.amount), 0);
       if (paidCents > totalCents) throw new Error("Payment total cannot be greater than the sale total.");
       const dueCents = totalCents - paidCents;
-      if (dueCents > 0 && !customerId) throw new Error("Select a customer before completing a credit or partially paid sale.");
+      if (dueCents > 0 && !customerId && newCustomerName.length >= 2) {
+        if (newCustomerCreditLimit <= 0 || newCustomerCreditLimit < dueCents / 100) throw new Error("Set a new customer credit limit that covers this sale balance.");
+        const [createdCustomer] = await tx.insert(customers).values({ name: newCustomerName, phone: newCustomerPhone || null, creditLimit: newCustomerCreditLimit.toFixed(2), customerType: saleType }).returning({ id: customers.id });
+        customerId = createdCustomer.id;
+      }
+      if (dueCents > 0 && !customerId) throw new Error("Choose an existing customer or enter the new customer details before completing a credit sale.");
       if (dueCents > 0 && customerId) {
         const [customer] = await tx.select().from(customers).where(and(eq(customers.id, customerId), eq(customers.active, true))).for("update").limit(1);
         if (!customer) throw new Error("The selected customer is unavailable.");
