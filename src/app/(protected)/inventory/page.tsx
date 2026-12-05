@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, gt } from "drizzle-orm";
 import { CalendarClock, PackageSearch, SlidersHorizontal } from "lucide-react";
 import { getDb } from "@/db";
 import { batches, products, stores, storeStock } from "@/db/schema";
@@ -11,14 +11,14 @@ import { dateOnly, money, number, todayDateTz } from "@/lib/format";
 export default async function InventoryPage() {
   const db = getDb();
   const [batchRows, productRows, storeRows] = await Promise.all([
-    db.select({ batch: batches, product: products.name, sku: products.sku, storeId: storeStock.storeId, storeName: stores.name, storeQuantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).innerJoin(products, eq(products.id, batches.productId)).innerJoin(stores, eq(stores.id, storeStock.storeId)).orderBy(asc(batches.expiryDate)).limit(1000),
+    db.select({ batch: batches, product: products.name, sku: products.sku, storeId: storeStock.storeId, storeName: stores.name, storeQuantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).innerJoin(products, eq(products.id, batches.productId)).innerJoin(stores, eq(stores.id, storeStock.storeId)).where(gt(storeStock.quantity, "0")).orderBy(asc(batches.expiryDate)).limit(1000),
     db.select({ id: products.id, name: products.name, sku: products.sku }).from(products).where(eq(products.active, true)).orderBy(asc(products.name)),
     db.select({ id: stores.id, name: stores.name }).from(stores).where(eq(stores.active, true)).orderBy(stores.name),
   ]);
   const today = todayDateTz();
   const activeStock = batchRows.filter((row) => Number(row.storeQuantity) > 0 && row.batch.expiryDate >= today);
   const expiring = activeStock.filter((row) => row.batch.expiryDate <= new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10));
-  const expired = batchRows.filter((row) => Number(row.batch.quantityRemaining) > 0 && row.batch.expiryDate < today);
+  const expired = batchRows.filter((row) => Number(row.storeQuantity) > 0 && row.batch.expiryDate < today);
   return <>
     <PageHeader title="Inventory & batch control" description="Every batch is tracked independently. POS uses first-expiry-first-out (FEFO) and rejects expired batches." />
     <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4"><div className="card p-4"><p className="text-xs text-slate-500">Active batches</p><p className="mt-2 text-2xl font-extrabold text-slate-800">{activeStock.length}</p></div><div className="card p-4"><p className="text-xs text-slate-500">Expiring within 90 days</p><p className="mt-2 text-2xl font-extrabold text-amber-700">{expiring.length}</p></div><div className="card p-4"><p className="text-xs text-slate-500">Expired with stock</p><p className="mt-2 text-2xl font-extrabold text-red-700">{expired.length}</p></div><div className="card p-4"><p className="text-xs text-slate-500">Product records</p><p className="mt-2 text-2xl font-extrabold text-slate-800">{productRows.length}</p></div></div>
@@ -26,7 +26,7 @@ export default async function InventoryPage() {
       <ActionForm action={adjustStockAction} submitLabel="Record adjustment" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <div><label className="field-label">Store *</label><select name="storeId" className="field" required defaultValue={storeRows.find((store) => store.name === "Main Store")?.id ?? storeRows[0]?.id ?? ""}>{storeRows.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select></div>
         <div><label className="field-label">Product *</label><select name="productId" className="field" required defaultValue=""><option value="" disabled>Select product</option>{productRows.map((product) => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}</select></div>
-        <div><label className="field-label">Batch ID *</label><select name="batchId" className="field" required defaultValue=""><option value="" disabled>Select batch</option>{batchRows.map(({ batch, product }) => <option key={batch.id} value={batch.id}>{product} · {batch.batchNumber} · {dateOnly(batch.expiryDate)} · {storeName} ({number(storeQuantity, 3)})</option>)}</select></div>
+        <div><label className="field-label">Batch ID *</label><select name="batchId" className="field" required defaultValue=""><option value="" disabled>Select batch</option>{batchRows.map(({ batch, product, storeName, storeQuantity }) => <option key={batch.id} value={batch.id}>{product} · {batch.batchNumber} · {dateOnly(batch.expiryDate)} · {storeName} ({number(storeQuantity, 3)})</option>)}</select></div>
         <div><label className="field-label">Direction *</label><select name="direction" className="field"><option value="in">Add stock</option><option value="out">Remove stock</option></select></div>
         <div><label className="field-label">Quantity *</label><input name="quantity" type="number" min="0.001" step="0.001" required className="field" /></div>
         <div><label className="field-label">Reason type</label><select name="reasonType" className="field"><option value="count_correction">Stock count correction</option><option value="damage">Damaged stock</option><option value="expiry">Expired stock</option><option value="loss">Lost stock</option><option value="other">Other adjustment</option></select></div>
