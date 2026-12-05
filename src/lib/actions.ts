@@ -440,6 +440,7 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
   const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
   const sellingStoreId = requestedStoreId || defaultStore?.id || "";
   if (!uuidSchema.safeParse(sellingStoreId).success) return { error: "Main Store is not configured. Apply the store migration first." };
+  if (actor.role === "cashier" && sellingStoreId !== (actor.defaultStoreId ?? defaultStore?.id)) return { error: "You can only sell from your assigned store." };
   const [sellingStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, sellingStoreId), eq(stores.active, true))).limit(1);
   if (!sellingStore) return { error: "The selected selling store is inactive or unavailable." };
   const approvalFingerprint = sha256(JSON.stringify({ actorId: actor.id, lines, paymentLines, customerId, saleDate, newCustomerName, newCustomerPhone, newCustomerCreditLimit, draftOrderId, dueDate, saleType, discount, notes, storeId: sellingStoreId }));
@@ -935,6 +936,7 @@ export async function requestDiscountApprovalAction(_previous: { error?: string;
   const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
   const storeId = requestedStoreId || defaultStore?.id || "";
   if (!uuidSchema.safeParse(storeId).success) return { error: "Main Store is not configured." };
+  if (actor.role === "cashier" && storeId !== (actor.defaultStoreId ?? defaultStore?.id)) return { error: "You can only request a discount for your assigned store." };
   const [activeStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, storeId), eq(stores.active, true))).limit(1);
   if (!activeStore) return { error: "The selected selling store is unavailable." };
   const payload = { actorId: actor.id, lines, paymentLines, customerId, saleDate, newCustomerName, newCustomerPhone, newCustomerCreditLimit, draftOrderId, dueDate, saleType, discount, notes, storeId };
