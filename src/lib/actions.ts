@@ -746,7 +746,7 @@ export async function createExpenseAction(_previous: ActionState, formData: Form
   const actor = await requirePermission("expenses:write", true);
   const idempotencyKey = safeText(formData.get("idempotencyKey"), 36);
   if (!idempotencyKeySchema.safeParse(idempotencyKey).success) return { error: "Refresh the page before recording this expense." };
-  const parsed = z.object({ category: z.enum(["Rent", "Salary", "Transport", "Electricity", "Internet", "Food", "Other"]), description: z.string().trim().min(2).max(1000), amount: z.coerce.number().positive().max(999999999), method: z.enum(paymentMethods), reference: z.string().max(120) }).safeParse({
+  const parsed = z.object({ category: z.string().trim().min(2).max(40), description: z.string().trim().min(2).max(1000), amount: z.coerce.number().positive().max(999999999), method: z.enum(paymentMethods), reference: z.string().max(120) }).safeParse({
     category: formData.get("category"), description: formData.get("description"), amount: formData.get("amount"), method: formData.get("method"), reference: safeText(formData.get("reference"), 120),
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check expense details." };
