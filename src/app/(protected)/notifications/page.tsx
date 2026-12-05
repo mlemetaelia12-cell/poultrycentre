@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, or } from "drizzle-orm";
+import { desc, eq, isNull, or } from "drizzle-orm";
 import { Bell, CheckCheck } from "lucide-react";
 import { getDb } from "@/db";
 import { notifications } from "@/db/schema";
