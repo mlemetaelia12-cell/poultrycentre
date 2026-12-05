@@ -187,6 +187,7 @@ export const batches = pgTable("batches", {
 export const sales = pgTable("sales", {
   id: uuid("id").defaultRandom().primaryKey(),
   receiptNumber: varchar("receipt_number", { length: 40 }).notNull(),
+  saleDate: date("sale_date").notNull().default(sql`CURRENT_DATE`),
   customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
   saleType: varchar("sale_type", { length: 16 }).notNull().default("retail"),
   subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),
