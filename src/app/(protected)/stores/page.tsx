@@ -2,7 +2,7 @@ import { desc, eq, gt, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { branches, stores, storeStock, batches, products, stockTransfers, users, stockTransferItems } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
-import { createBranchAction, transferStockAction } from "@/lib/actions";
+import { createBranchAction, createShopStoreAction, transferStockAction } from "@/lib/actions";
 import { PageHeader } from "@/components/page-header";
 
 export default async function StoresPage() {
@@ -44,6 +44,7 @@ export default async function StoresPage() {
           <div><label className="field-label">Phone (optional)</label><input name="phone" maxLength={32} className="field" placeholder="+255..."/></div>
           <button className="min-h-11 rounded-xl bg-forest-700 px-4 py-2 text-xs font-bold text-white">Create branch and store</button>
         </form>
+        {branchRows.length > 0 && <div className="mt-5 border-t border-slate-100 pt-4"><h3 className="text-sm font-bold text-slate-800">Add a shop store</h3><form action={createShopStoreAction} className="mt-3 grid gap-3 sm:grid-cols-2"><div><label className="field-label">Branch</label><select name="branchId" className="field" required>{branchRows.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></div><div><label className="field-label">Shop name</label><input name="name" required minLength={2} maxLength={120} className="field" placeholder="e.g. Counter Shop 1"/></div><button className="min-h-11 rounded-xl border border-forest-200 px-4 py-2 text-xs font-bold text-forest-800 sm:col-span-2">Create shop store</button></form></div>}
       </section>}
       {canManage && <section className="card p-4 sm:p-5">
         <h2 className="section-title">Transfer stock between stores</h2><p className="section-subtitle">Choose the exact batch and quantity. The transfer updates both store balances and records who moved it.</p>
