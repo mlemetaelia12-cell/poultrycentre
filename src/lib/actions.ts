@@ -839,6 +839,9 @@ export async function requestDiscountApprovalAction(_previous: { error?: string;
   const db = getDb();
   const [owner] = await db.select({ id: users.id }).from(users).where(and(eq(users.role, "owner"), eq(users.active, true))).limit(1);
   if (!owner) return { error: "No active owner account is configured to approve discounts." };
+  const [pendingRequest] = await db.select({ id: discountApprovalRequests.id }).from(discountApprovalRequests)
+    .where(and(eq(discountApprovalRequests.cashierId, actor.id), eq(discountApprovalRequests.status, "pending"))).limit(1);
+  if (pendingRequest) return { requestId: pendingRequest.id, success: "You already have a discount request waiting for the owner." };
   const productRows = await db.select({ id: products.id, name: products.name }).from(products).where(inArray(products.id, [...new Set(lines.map((line) => line.productId))]));
   const productNames = new Map(productRows.map((product) => [product.id, product.name]));
   if (productRows.length !== new Set(lines.map((line) => line.productId)).size) return { error: "One or more products are no longer available." };
