@@ -258,8 +258,6 @@ export async function saveDraftOrderAction(_previous: ActionState, formData: For
   const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
   const newCustomerCreditLimit = safeNumber(formData.get("newCustomerCreditLimit"), 0);
   const draftOrderId = safeText(formData.get("draftOrderId"), 36);
-  const requestedStoreId = safeText(formData.get("storeId"), 36);
-  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Select a valid selling store." };
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
 
   if (draftId && !uuidSchema.safeParse(draftId).success) return { error: "Draft order reference is invalid." };
@@ -422,6 +420,8 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
   const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
   const newCustomerCreditLimit = safeNumber(formData.get("newCustomerCreditLimit"), 0);
   const draftOrderId = safeText(formData.get("draftOrderId"), 36);
+  const requestedStoreId = safeText(formData.get("storeId"), 36);
+  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Select a valid selling store." };
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
   const dueDate = safeText(formData.get("dueDate"), 10);
