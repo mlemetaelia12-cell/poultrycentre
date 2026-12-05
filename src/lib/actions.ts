@@ -873,6 +873,19 @@ export async function createBranchAction(formData: FormData): Promise<void> {
   revalidatePath("/stores"); revalidatePath("/dashboard");
 }
 
+export async function createShopStoreAction(formData: FormData): Promise<void> {
+  const actor = await requirePermission("inventory:write", true);
+  if (actor.role !== "owner") throw new Error("Only the owner can create a shop store.");
+  const branchId = safeText(formData.get("branchId"), 36);
+  const name = safeText(formData.get("name"), 120);
+  if (!uuidSchema.safeParse(branchId).success || name.length < 2) throw new Error("Choose a branch and enter a shop name.");
+  const [branch] = await getDb().select({ id: branches.id }).from(branches).where(and(eq(branches.id, branchId), eq(branches.active, true))).limit(1);
+  if (!branch) throw new Error("The selected branch is unavailable.");
+  const [store] = await getDb().insert(stores).values({ branchId, name, storeType: "shop" }).returning({ id: stores.id });
+  await writeAudit(actor.id, "store.shop_create", "store", store.id, { branchId, name });
+  revalidatePath("/stores");
+}
+
 export async function transferStockAction(formData: FormData): Promise<void> {
   const actor = await requirePermission("inventory:write", true);
   const fromStoreId = safeText(formData.get("fromStoreId"), 36);
