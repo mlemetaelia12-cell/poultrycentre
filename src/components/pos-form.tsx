@@ -10,6 +10,7 @@ import { t } from "@/i18n/messages";
 type Unit = { unitName: string; barcode: string | null; baseQuantity: string; retailPrice: string | null; wholesalePrice: string | null };
 type Product = { id: string; sku: string; barcode: string | null; name: string; baseUnit: string; retailPrice: string; wholesalePrice: string; minimumPrice: string; popularRank?: number; units: Unit[] };
 type Customer = { id: string; name: string; phone: string | null; creditLimit: string };
+type Store = { id: string; name: string; storeType: string };
 type CartLine = { productId: string; productName: string; unitName: string; quantity: number; unitPrice: number; baseQuantity: number };
 type Payment = { method: string; amount: string; reference: string };
 type InitialDraft = {
@@ -23,7 +24,7 @@ type InitialDraft = {
 
 const paymentOptions = [{ value: "cash", en: "Cash", sw: "Taslimu" }, { value: "mpesa", en: "M-Pesa", sw: "M-Pesa" }, { value: "mixx", en: "Mixx by Yas", sw: "Mixx by Yas" }, { value: "airtel_money", en: "Airtel Money", sw: "Airtel Money" }, { value: "halopesa", en: "HaloPesa", sw: "HaloPesa" }, { value: "bank_transfer", en: "Bank transfer", sw: "Benki" }];
 
-export function PosForm({ products, customers, locale = "en", role, initialDraft }: { products: Product[]; customers: Customer[]; locale?: Locale; role: "owner" | "manager" | "cashier" | "stock_attendant"; initialDraft?: InitialDraft }) {
+export function PosForm({ products, customers, stores, locale = "en", role, initialDraft }: { products: Product[]; customers: Customer[]; stores: Store[]; locale?: Locale; role: "owner" | "manager" | "cashier" | "stock_attendant"; initialDraft?: InitialDraft }) {
   const [state, formAction, pending] = useActionState(createSaleAction, {} as ActionState);
   const [approvalState, approvalFormAction, approvalPending] = useActionState(requestDiscountApprovalAction, {} as { error?: string; success?: string; requestId?: string });
   const [approvedRequestId, setApprovedRequestId] = useState("");
@@ -51,8 +52,7 @@ export function PosForm({ products, customers, locale = "en", role, initialDraft
     setCart([]);
     setPayments([{ method: "cash", amount: "", reference: "" }]);
     setDiscount("0");
-    setApproverUsername("");
-setApproverPassword("");
+    setApprovedRequestId(""); setApprovalStatus("");
     setNotes("");
     setCustomerId(""); setNewCustomerName(""); setNewCustomerPhone(""); setNewCustomerCreditLimit("");
     setSaleDate(new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Dar_es_Salaam" }));
@@ -92,8 +92,8 @@ setApproverPassword("");
   const [dueDate, setDueDate] = useState("");
   const [saleDate, setSaleDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Dar_es_Salaam" }));
   const [discount, setDiscount] = useState("0");
-const [approverUsername, setApproverUsername] = useState("");
-const [approverPassword, setApproverPassword] = useState("");
+const [storeId, setStoreId] = useState(stores.find((store) => store.storeType === "main")?.id ?? stores[0]?.id ?? "");
+  const [discountReason, setDiscountReason] = useState("");
   const [payments, setPayments] = useState<Payment[]>([{ method: "cash", amount: "", reference: "" }]);
   const [notes, setNotes] = useState("");
   useEffect(() => {
@@ -141,7 +141,7 @@ const [approverPassword, setApproverPassword] = useState("");
     if (!approvalState.requestId) return;
     setApprovedRequestId("");
     setApprovalStatus("");
-  }, [approvalState.requestId, cart, payments, customerId, newCustomerName, newCustomerPhone, newCustomerCreditLimit, dueDate, saleDate, saleType, discount, notes]);
+  }, [approvalState.requestId, cart, payments, customerId, newCustomerName, newCustomerPhone, newCustomerCreditLimit, dueDate, saleDate, saleType, discount, notes, storeId]);
   const selectedCustomer = customers.find((customer) => customer.id === customerId);
   const sw = locale === "sw";
 
@@ -150,8 +150,8 @@ const [approverPassword, setApproverPassword] = useState("");
     <input type="hidden" name="draftOrderId" value={draftOrderId} />
     <input type="hidden" name="items" value={JSON.stringify(cart.map(({ productId, quantity, unitName, unitPrice }) => ({ productId, quantity, unitName, unitPrice })))} />
     <input type="hidden" name="payments" value={JSON.stringify(payments.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: Number(p.amount), reference: p.reference })))} />
-    <input type="hidden" name="saleType" value={saleType} /><input type="hidden" name="customerId" value={customerId} /><input type="hidden" name="newCustomerName" value={newCustomerName} /><input type="hidden" name="newCustomerPhone" value={newCustomerPhone} /><input type="hidden" name="newCustomerCreditLimit" value={newCustomerCreditLimit} /><input type="hidden" name="approvalRequestId" value={approvedRequestId} /><input type="hidden" name="dueDate" value={dueDate} /><input type="hidden" name="saleDate" value={saleDate} /><input type="hidden" name="discount" value={discount} /><input type="hidden" name="notes" value={notes} />
-    <div className="card flex flex-wrap items-center justify-between gap-3 p-4"><div><label className="field-label" htmlFor="pos-sale-date">{sw ? "Tarehe ya mauzo" : "Sale date"}</label><p className="text-[11px] text-slate-500">{sw ? "Chagua siku ambayo mauzo haya yalifanyika." : "Choose the date this sale actually took place."}</p></div><input id="pos-sale-date" className="field w-full sm:w-auto" type="date" max={new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Dar_es_Salaam" })} value={saleDate} onChange={(event) => setSaleDate(event.target.value)} required /></div>\n      <div className="grid gap-4 xl:grid-cols-[1.5fr_1fr]">
+    <input type="hidden" name="saleType" value={saleType} /><input type="hidden" name="customerId" value={customerId} /><input type="hidden" name="newCustomerName" value={newCustomerName} /><input type="hidden" name="newCustomerPhone" value={newCustomerPhone} /><input type="hidden" name="newCustomerCreditLimit" value={newCustomerCreditLimit} /><input type="hidden" name="approvalRequestId" value={approvedRequestId} /><input type="hidden" name="storeId" value={storeId} /><input type="hidden" name="dueDate" value={dueDate} /><input type="hidden" name="saleDate" value={saleDate} /><input type="hidden" name="discount" value={discount} /><input type="hidden" name="notes" value={notes} />
+    <div className="card grid gap-3 p-4 sm:grid-cols-2"><div><label className="field-label" htmlFor="pos-sale-date">{sw ? "Tarehe ya mauzo" : "Sale date"}</label><p className="mb-1 text-[11px] text-slate-500">{sw ? "Chagua siku ambayo mauzo haya yalifanyika." : "Choose the date this sale actually took place."}</p><input id="pos-sale-date" className="field" type="date" max={new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Dar_es_Salaam" })} value={saleDate} onChange={(event) => setSaleDate(event.target.value)} required /></div><div><label className="field-label" htmlFor="pos-store">{sw ? "Stoo ya mauzo" : "Selling store"}</label><p className="mb-1 text-[11px] text-slate-500">{sw ? "Stock itatolewa kwenye stoo hii." : "Stock will be deducted from this store."}</p><select id="pos-store" className="field" value={storeId} onChange={(event) => setStoreId(event.target.value)} required>{stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select></div></div>\n      <div className="grid gap-4 xl:grid-cols-[1.5fr_1fr]">
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="section-title">{sw ? "Tengeneza mauzo" : "Build sale"}</h2><p className="section-subtitle">{sw ? "Tafuta bidhaa kwa jina, SKU au barcode, kisha ongeza kwenye oda." : "Find a product by name, SKU or barcode, then add it to the order."}</p></div><div className="inline-flex rounded-xl bg-slate-100 p-1"><button type="button" onClick={() => changeSaleType("retail")} className={`rounded-lg px-4 py-2 text-xs font-semibold ${saleType === "retail" ? "bg-white text-forest-800 shadow-sm" : "text-slate-500"}`}>{sw ? "Bei ya rejareja" : "Retail"}</button><button type="button" onClick={() => changeSaleType("wholesale")} className={`rounded-lg px-4 py-2 text-xs font-semibold ${saleType === "wholesale" ? "bg-white text-forest-800 shadow-sm" : "text-slate-500"}`}>{sw ? "Bei ya jumla" : "Wholesale"}</button></div></div>
         <div className="card grid gap-3 p-4 sm:grid-cols-[2fr_1fr_1fr_auto] sm:items-end">
