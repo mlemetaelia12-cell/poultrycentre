@@ -670,7 +670,14 @@ export async function voidUnpaidCreditSaleAction(formData: FormData) {
         const [batch] = await tx.select().from(batches).where(eq(batches.id, item.batchId)).for("update").limit(1);
         if (!batch) throw new Error("An original stock batch is missing. Sale was not cancelled.");
         await tx.update(batches).set({ quantityRemaining: (Number(batch.quantityRemaining) + Number(item.baseQuantity)).toFixed(3) }).where(eq(batches.id, batch.id));
-        await tx.insert(stockMovements).values({ productId: item.productId, batchId: item.batchId, movementType: "void_sale", quantity: Number(item.baseQuantity).toFixed(3), referenceType: "sale_void", referenceId: sale.id, actorId: actor.id, reason: `Restored from approved cancellation: ${reason}` });
+        const [saleMovement] = await tx.select({ storeId: stockMovements.storeId }).from(stockMovements).where(and(eq(stockMovements.referenceId, sale.id), eq(stockMovements.batchId, item.batchId), eq(stockMovements.movementType, "sale"))).limit(1);
+        const [mainStore] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+        const restoreStoreId = saleMovement?.storeId ?? mainStore?.id;
+        if (restoreStoreId) await tx.insert(storeStock).values({ storeId: restoreStoreId, batchId: item.batchId, quantity: Number(item.baseQuantity).toFixed(3) }).onConflictDoUpdate({
+          target: [storeStock.batchId, storeStock.storeId],
+          set: { quantity: sql`${storeStock.quantity} + ${Number(item.baseQuantity).toFixed(3)}::numeric`, updatedAt: new Date() },
+        });
+        await tx.insert(stockMovements).values({ productId: item.productId, batchId: item.batchId, storeId: restoreStoreId ?? null, movementType: "void_sale", quantity: Number(item.baseQuantity).toFixed(3), referenceType: "sale_void", referenceId: sale.id, actorId: actor.id, reason: `Restored from approved cancellation: ${reason}` });
       }
       if (sale.customerId && Number(sale.balanceDue) > 0) {
         await tx.insert(debtTransactions).values({ customerId: sale.customerId, saleId: sale.id, transactionType: "credit", amount: sale.balanceDue, notes: `Reversal of cancelled credit sale ${sale.receiptNumber}: ${reason}`, createdBy: actor.id });
