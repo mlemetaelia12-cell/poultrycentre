@@ -11,7 +11,7 @@ import { getDb } from "@/db";
 import {
   authAttempts, auditLogs, batches, businessSettings, cashierShifts, categories, customers, debtTransactions, operationRequests,
   expenses, notifications, paymentAllocations, payments, products, purchaseItems, purchasePayments, purchases, saleItems, sales, sessions,
-  quarantinedStock, stockMovements, suppliers, unitConversions, users, exchanges, draftOrders, draftOrderItems, discountApprovalRequests,
+  quarantinedStock, stockMovements, suppliers, unitConversions, users, exchanges, draftOrders, draftOrderItems, discountApprovalRequests, stores, storeStock, branches, stockTransfers, stockTransferItems,
 } from "@/db/schema";
 import { createSession, getSession, isMobileUserAgent, requestMeta, SESSION_COOKIE, sha256 } from "./auth";
 import { requirePermission, requireUser } from "./auth";
@@ -218,6 +218,9 @@ export async function receivePurchaseAction(_previous: ActionState, formData: Fo
         if (!product.length) throw new Error("A selected product is no longer active.");
         const lineCents = toCents(line.quantity * line.unitCost);
         const [batch] = await tx.insert(batches).values({ productId: line.productId, batchNumber: line.batchNumber, expiryDate: line.expiryDate, quantityReceived: line.quantity.toFixed(3), quantityRemaining: line.quantity.toFixed(3), unitCost: (toCents(line.unitCost) / 100).toFixed(2), purchaseId: purchase.id }).returning({ id: batches.id });
+        const [mainStore] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+        if (!mainStore) throw new Error("Main Store is not configured. Run the store migration before receiving stock.");
+        await tx.insert(storeStock).values({ storeId: mainStore.id, batchId: batch.id, quantity: line.quantity.toFixed(3) });
         await tx.insert(purchaseItems).values({ purchaseId: purchase.id, productId: line.productId, batchNumber: line.batchNumber, expiryDate: line.expiryDate, quantity: line.quantity.toFixed(3), unitCost: (toCents(line.unitCost) / 100).toFixed(2), lineTotal: (lineCents / 100).toFixed(2) });
         await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "purchase", quantity: line.quantity.toFixed(3), referenceType: "purchase", referenceId: purchase.id, actorId: actor.id, reason: "Stock received" });
       }
@@ -525,12 +528,14 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
         saleCalc.push({ productId: product.id, unitName: line.unitName, quantity: line.quantity, baseQuantity, unitPrice: configuredPrice, lineCents, discountCents: 0, maxDiscountCents });
         subtotalCents += lineCents;
       }
+      const [mainStore] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+      if (!mainStore) throw new Error("Main Store is not configured. Apply the store migration before selling.");
       const requiredByProduct = new Map<string, number>();
       for (const line of saleCalc) requiredByProduct.set(line.productId, (requiredByProduct.get(line.productId) ?? 0) + line.baseQuantity);
       for (const [productId, requiredQuantity] of requiredByProduct) {
         const [product] = await tx.select({ name: products.name }).from(products).where(eq(products.id, productId)).limit(1);
-        const batchesAvailable = await tx.select().from(batches).where(and(eq(batches.productId, productId), gt(batches.quantityRemaining, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
-        const totalAvailable = batchesAvailable.reduce((sum, batch) => sum + Number(batch.quantityRemaining), 0);
+        const batchesAvailable = await tx.select({ quantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).where(and(eq(storeStock.storeId, mainStore.id), eq(batches.productId, productId), gt(storeStock.quantity, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
+        const totalAvailable = batchesAvailable.reduce((sum, batch) => sum + Number(batch.quantity), 0);
         if (totalAvailable + 0.000001 < requiredQuantity) throw new Error(`Insufficient unexpired stock for ${product?.name ?? "a selected product"}. Available: ${totalAvailable}.`);
       }
       const discountCents = toCents(discount);
@@ -578,20 +583,23 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
 
       for (const line of saleCalc) {
         let remaining = line.baseQuantity;
-        const available = await tx.select().from(batches).where(and(eq(batches.productId, line.productId), gt(batches.quantityRemaining, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
+        const available = await tx.select({ batch: batches, storeQuantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).where(and(eq(storeStock.storeId, mainStore.id), eq(batches.productId, line.productId), gt(storeStock.quantity, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
         let remainingLineCents = line.lineCents;
         let remainingDiscountCents = line.discountCents;
-        for (const batch of available) {
+        for (const allocation of available) {
           if (remaining <= 0.000001) break;
-          const take = Math.min(remaining, Number(batch.quantityRemaining));
+          const batch = allocation.batch;
+          const take = Math.min(remaining, Number(allocation.storeQuantity));
           const isFinalAllocation = remaining - take <= 0.000001;
           const left = Math.max(0, Number(batch.quantityRemaining) - take);
+          const storeLeft = Math.max(0, Number(allocation.storeQuantity) - take);
           await tx.update(batches).set({ quantityRemaining: left.toFixed(3) }).where(eq(batches.id, batch.id));
+          await tx.update(storeStock).set({ quantity: storeLeft.toFixed(3), updatedAt: new Date() }).where(and(eq(storeStock.batchId, batch.id), eq(storeStock.storeId, mainStore.id)));
           const lineFraction = take / line.baseQuantity;
           const grossLineCents = isFinalAllocation ? remainingLineCents : Math.min(remainingLineCents, Math.round(line.lineCents * lineFraction));
           const discountShareCents = isFinalAllocation ? remainingDiscountCents : Math.min(remainingDiscountCents, Math.round(line.discountCents * lineFraction));
           await tx.insert(saleItems).values({ saleId: sale.id, productId: line.productId, batchId: batch.id, unitName: line.unitName, quantity: (line.quantity * lineFraction).toFixed(3), baseQuantity: take.toFixed(3), unitPrice: (toCents(line.unitPrice) / 100).toFixed(2), unitCost: batch.unitCost, lineTotal: (grossLineCents / 100).toFixed(2), discountAmount: (discountShareCents / 100).toFixed(2) });
-          await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "sale", quantity: (-take).toFixed(3), referenceType: "sale", referenceId: sale.id, actorId: actor.id, reason: `Receipt ${receiptNumber}` });
+          await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "sale", quantity: (-take).toFixed(3), storeId: mainStore.id, referenceType: "sale", referenceId: sale.id, actorId: actor.id, reason: `Receipt ${receiptNumber}` });
           remainingLineCents -= grossLineCents;
           remainingDiscountCents -= discountShareCents;
           remaining -= take;
