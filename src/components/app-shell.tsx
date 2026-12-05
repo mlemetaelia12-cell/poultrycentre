@@ -6,6 +6,7 @@ import { Sidebar } from "./sidebar";
 import { Mark } from "./logo";
 import { getLocale, t } from "@/i18n/server";
 import { setLanguageAction } from "@/lib/actions";
+import { FirstRunGuide } from "./first-run-guide";
 
 export async function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
   const locale = await getLocale();
@@ -13,6 +14,7 @@ export async function AppShell({ user, children }: { user: SessionUser; children
   return (
     <div className="min-h-screen bg-canvas lg:flex">
       <Sidebar role={user.role} displayName={user.displayName} dashboardOnly={dashboardOnly} />
+      <FirstRunGuide userId={user.id} language={locale} />
       <div className="min-w-0 flex-1">
         <header className="no-print sticky top-0 z-30 flex min-h-[68px] items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-3 backdrop-blur-md sm:px-7">
           <div className="flex min-w-0 items-center gap-3"><div className="lg:hidden"><Mark compact /></div><div className="min-w-0"><p className="truncate text-sm font-extrabold tracking-wide text-slate-800">POULTRY CENTRE</p><p className="truncate text-[11px] text-slate-500">{dashboardOnly ? t(locale, "mobileReadOnly") : t(locale, "workspace")}</p></div></div>
