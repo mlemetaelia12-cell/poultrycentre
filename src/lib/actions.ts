@@ -204,6 +204,7 @@ export async function receivePurchaseAction(_previous: ActionState, formData: Fo
   if (!uuidSchema.safeParse(receivingStoreId).success) return { error: "Main Store is not configured. Run the store migration first." };
   const [receivingStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, receivingStoreId), eq(stores.active, true))).limit(1);
   if (!receivingStore) return { error: "The selected receiving store is inactive or unavailable." };
+  if (actor.role === "stock_attendant" && actor.defaultStoreId && receivingStoreId !== actor.defaultStoreId) return { error: "You can only receive stock into your assigned store." };
   const totalCents = lines.reduce((sum, item) => sum + toCents(item.quantity * item.unitCost), 0);
   const invoiceNumber = safeText(formData.get("invoiceNumber"), 100);
   const notes = safeText(formData.get("notes"), 1000);
@@ -837,6 +838,7 @@ export async function adjustStockAction(_previous: ActionState, formData: FormDa
       if (!uuidSchema.safeParse(storeId).success) throw new Error("Main Store is not configured.");
       const [selectedStore] = await tx.select({ id: stores.id }).from(stores).where(and(eq(stores.id, storeId), eq(stores.active, true))).limit(1);
       if (!selectedStore) throw new Error("Selected store is unavailable.");
+      if (actor.role === "stock_attendant" && actor.defaultStoreId && storeId !== actor.defaultStoreId) throw new Error("You can only adjust stock in your assigned store.");
       const [batch] = await tx.select().from(batches).where(and(eq(batches.id, parsed.data.batchId), eq(batches.productId, parsed.data.productId))).for("update").limit(1);
       if (!batch) throw new Error("Selected batch was not found.");
       const [storeBalance] = await tx.select().from(storeStock).where(and(eq(storeStock.storeId, storeId), eq(storeStock.batchId, batch.id))).for("update").limit(1);
@@ -894,6 +896,7 @@ export async function transferStockAction(formData: FormData): Promise<void> {
   const quantity = safeNumber(formData.get("quantity"), 0);
   const reason = safeText(formData.get("reason"), 500);
   if (![fromStoreId, toStoreId, batchId].every((id) => uuidSchema.safeParse(id).success) || fromStoreId === toStoreId) throw new Error("Choose two different valid stores and a stock batch.");
+  if (actor.role === "stock_attendant" && actor.defaultStoreId && fromStoreId !== actor.defaultStoreId) throw new Error("You can only transfer stock out of your assigned store.");
   if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 100000000) throw new Error("Enter a valid transfer quantity.");
   const db = getDb();
   await db.transaction(async (tx) => {
