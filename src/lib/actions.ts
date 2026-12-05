@@ -597,7 +597,7 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
 
       for (const line of saleCalc) {
         let remaining = line.baseQuantity;
-        const available = await tx.select({ batch: batches, storeQuantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).where(and(eq(storeStock.storeId, mainStore.id), eq(batches.productId, line.productId), gt(storeStock.quantity, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
+        const available = await tx.select({ batch: batches, storeQuantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).where(and(eq(storeStock.storeId, sellingStoreId), eq(batches.productId, line.productId), gt(storeStock.quantity, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
         let remainingLineCents = line.lineCents;
         let remainingDiscountCents = line.discountCents;
         for (const allocation of available) {
@@ -608,12 +608,12 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
           const left = Math.max(0, Number(batch.quantityRemaining) - take);
           const storeLeft = Math.max(0, Number(allocation.storeQuantity) - take);
           await tx.update(batches).set({ quantityRemaining: left.toFixed(3) }).where(eq(batches.id, batch.id));
-          await tx.update(storeStock).set({ quantity: storeLeft.toFixed(3), updatedAt: new Date() }).where(and(eq(storeStock.batchId, batch.id), eq(storeStock.storeId, storeId)));
+          await tx.update(storeStock).set({ quantity: storeLeft.toFixed(3), updatedAt: new Date() }).where(and(eq(storeStock.batchId, batch.id), eq(storeStock.storeId, sellingStoreId)));
           const lineFraction = take / line.baseQuantity;
           const grossLineCents = isFinalAllocation ? remainingLineCents : Math.min(remainingLineCents, Math.round(line.lineCents * lineFraction));
           const discountShareCents = isFinalAllocation ? remainingDiscountCents : Math.min(remainingDiscountCents, Math.round(line.discountCents * lineFraction));
           await tx.insert(saleItems).values({ saleId: sale.id, productId: line.productId, batchId: batch.id, unitName: line.unitName, quantity: (line.quantity * lineFraction).toFixed(3), baseQuantity: take.toFixed(3), unitPrice: (toCents(line.unitPrice) / 100).toFixed(2), unitCost: batch.unitCost, lineTotal: (grossLineCents / 100).toFixed(2), discountAmount: (discountShareCents / 100).toFixed(2) });
-          await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "sale", quantity: (-take).toFixed(3), storeId: mainStore.id, referenceType: "sale", referenceId: sale.id, actorId: actor.id, reason: `Receipt ${receiptNumber}` });
+          await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "sale", quantity: (-take).toFixed(3), storeId: sellingStoreId, referenceType: "sale", referenceId: sale.id, actorId: actor.id, reason: `Receipt ${receiptNumber}` });
           remainingLineCents -= grossLineCents;
           remainingDiscountCents -= discountShareCents;
           remaining -= take;
