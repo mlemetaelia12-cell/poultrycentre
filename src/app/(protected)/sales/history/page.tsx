@@ -28,8 +28,8 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
     return db.select({ saleId: saleItems.saleId }).from(saleItems).innerJoin(products, eq(saleItems.productId, products.id)).where(ilike(products.name, `%${search}%`));
   }
   const filters: SQL[] = [];
-  if (from) filters.push(gte(sales.createdAt, dayStart(from)));
-  if (to) filters.push(lt(sales.createdAt, nextDay(to)));
+  if (from) filters.push(gte(sales.saleDate, from));
+  if (to) { const exclusiveTo = new Date(`${to}T00:00:00Z`); exclusiveTo.setUTCDate(exclusiveTo.getUTCDate() + 1); filters.push(lt(sales.saleDate, exclusiveTo.toISOString().slice(0, 10))); }
   if (actor.role === "cashier") filters.push(eq(sales.createdBy, actor.id));
   if (query) filters.push(or(
     ilike(sales.receiptNumber, `%${query}%`),
