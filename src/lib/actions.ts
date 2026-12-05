@@ -10,7 +10,7 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import {
   authAttempts, auditLogs, batches, businessSettings, cashierShifts, categories, customers, debtTransactions, operationRequests,
-  expenses, notifications, paymentAllocations, payments, products, purchaseItems, purchasePayments, purchases, saleItems, sales, sessions,
+  expenses, notifications, paymentAllocations, payments, products, purchaseItems, purchasePayments, purchases, saleItems, sales, sessions, discountApprovalRequests,
   quarantinedStock, stockMovements, suppliers, unitConversions, users, exchanges, draftOrders, draftOrderItems,
 } from "@/db/schema";
 import { createSession, getSession, isMobileUserAgent, requestMeta, SESSION_COOKIE, sha256 } from "./auth";
@@ -20,7 +20,7 @@ import { calculateExpectedCash, toCents } from "./finance";
 import type { PaymentMethod, Role } from "./types";
 import { cookies } from "next/headers";
 
-export type ActionState = { error?: string; success?: string; draftOrderId?: string };
+export type ActionState = { error?: string; success?: string; draftOrderId?: string; approvalRequestId?: string; approvalStatus?: "pending" | "approved" | "declined"; };
 
 const paymentMethods = ["cash", "mpesa", "mixx", "airtel_money", "halopesa", "bank_transfer"] as const;
 const usernameSchema = z.string().trim().min(3).max(40).regex(/^[a-zA-Z0-9._-]+$/, "Use letters, numbers, dot, dash or underscore.").transform((value) => value.toLowerCase());
@@ -232,6 +232,167 @@ export async function receivePurchaseAction(_previous: ActionState, formData: Fo
 
 const saleLineSchema = z.array(z.object({ productId: uuidSchema, quantity: z.number().positive().max(100000), unitName: z.string().min(1).max(32), unitPrice: z.number().positive().max(999999999) })).min(1).max(500);
 const salePaymentsSchema = z.array(z.object({ method: z.enum(paymentMethods), amount: z.number().positive().max(999999999), reference: z.string().max(120).optional() })).max(10);
+
+type DiscountApprovalPayload = {
+  lines: Array<{ productId: string; productName: string; quantity: number; unitName: string; unitPrice: number }>;
+  paymentLines: Array<{ method: string; amount: number; reference?: string }>;
+  saleType: "retail" | "wholesale";
+  saleDate: string;
+  discount: number;
+  reason: string;
+  customer: { id: string | null; name: string | null; phone: string | null };
+  dueDate: string | null;
+  notes: string;
+};
+
+function buildDiscountFingerprint(actorId: string, values: {
+  lines: z.infer<typeof saleLineSchema>;
+  paymentLines: z.infer<typeof salePaymentsSchema>;
+  customerId: string;
+  newCustomerName: string;
+  newCustomerPhone: string;
+  draftOrderId: string;
+  dueDate: string;
+  saleDate: string;
+  saleType: "retail" | "wholesale";
+  discount: number;
+  notes: string;
+  discountReason: string;
+}) {
+  return sha256(JSON.stringify({ actorId, ...values }));
+}
+
+export async function createDiscountApprovalRequestAction(_previous: ActionState, formData: FormData): Promise<ActionState> {
+  const actor = await requirePermission("sales:write", true);
+  if (actor.role !== "cashier") return { error: "Only cashier sales need an Owner discount approval request." };
+  let lines: z.infer<typeof saleLineSchema>;
+  let paymentLines: z.infer<typeof salePaymentsSchema>;
+  try {
+    lines = parseJson(formData.get("items"), saleLineSchema);
+    paymentLines = parseJson(formData.get("payments"), salePaymentsSchema);
+  } catch (error) { return { error: error instanceof Error ? error.message : "Sale details are invalid." }; }
+  const customerId = safeText(formData.get("customerId"), 36);
+  const newCustomerName = safeText(formData.get("newCustomerName"), 180);
+  const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
+  const draftOrderId = safeText(formData.get("draftOrderId"), 36);
+  const dueDate = safeText(formData.get("dueDate"), 10);
+  const saleDate = safeText(formData.get("saleDate"), 10);
+  const saleType = formData.get("saleType") === "wholesale" ? "wholesale" as const : "retail" as const;
+  const discount = safeNumber(formData.get("discount"), 0);
+  const discountReason = safeText(formData.get("discountReason"), 500);
+  const notes = safeText(formData.get("notes"), 1000);
+  if (discount <= 0) return { error: "Enter a discount amount before requesting approval." };
+  if (discountReason.length < 5) return { error: "Explain why the customer is requesting this discount." };
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(saleDate) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) return { error: "Choose a valid sale date." };
+  if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
+  const values = { lines, paymentLines, customerId, newCustomerName, newCustomerPhone, draftOrderId, dueDate, saleDate, saleType, discount, notes, discountReason };
+  const fingerprint = buildDiscountFingerprint(actor.id, values);
+  const db = getDb();
+  try {
+    const [pendingRequest] = await db.select().from(discountApprovalRequests)
+      .where(and(eq(discountApprovalRequests.requestedBy, actor.id), eq(discountApprovalRequests.fingerprint, fingerprint), eq(discountApprovalRequests.status, "pending")))
+      .orderBy(desc(discountApprovalRequests.createdAt)).limit(1);
+    if (pendingRequest) return { success: "Discount request is already waiting for the Owner.", approvalRequestId: pendingRequest.id, approvalStatus: "pending" };
+    const productRows = await db.select({ id: products.id, name: products.name }).from(products).where(inArray(products.id, lines.map((line) => line.productId)));
+    const productNames = new Map(productRows.map((row) => [row.id, row.name]));
+    if (lines.some((line) => !productNames.has(line.productId))) return { error: "A product in the basket is no longer available." };
+    const customer = customerId
+      ? (await db.select({ name: customers.name, phone: customers.phone }).from(customers).where(eq(customers.id, customerId)).limit(1))[0]
+      : null;
+    const subtotal = lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
+    const payload: DiscountApprovalPayload = {
+      lines: lines.map((line) => ({ ...line, productName: productNames.get(line.productId)! })),
+      paymentLines,
+      saleType,
+      saleDate,
+      discount,
+      reason: discountReason,
+      customer: { id: customerId || null, name: customer?.name ?? (newCustomerName || null), phone: customer?.phone ?? (newCustomerPhone || null) },
+      dueDate: dueDate || null,
+      notes,
+    };
+    const [request] = await db.insert(discountApprovalRequests).values({
+      requestedBy: actor.id,
+      requestedData: payload,
+      fingerprint,
+    }).returning({ id: discountApprovalRequests.id });
+    await db.insert(auditLogs).values({
+      actorId: actor.id,
+      action: "sale.discount.request",
+      entityType: "discount_approval",
+      entityId: request.id,
+      details: { discount, reason: discountReason, subtotal, totalAfterDiscount: subtotal - discount },
+    });
+    revalidatePath("/dashboard");
+    return { success: "Discount request sent to the Owner.", approvalRequestId: request.id, approvalStatus: "pending" };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Could not send the discount request." };
+  }
+}
+
+export async function getPendingDiscountApprovalsAction(): Promise<Array<{
+  id: string;
+  cashierName: string;
+  createdAt: string;
+  payload: DiscountApprovalPayload;
+}>> {
+  const actor = await requireUser();
+  if (actor.role !== "owner") return [];
+  const rows = await getDb().select({
+    request: discountApprovalRequests,
+    cashierName: users.displayName,
+  }).from(discountApprovalRequests)
+    .innerJoin(users, eq(users.id, discountApprovalRequests.requestedBy))
+    .where(eq(discountApprovalRequests.status, "pending"))
+    .orderBy(asc(discountApprovalRequests.createdAt)).limit(50);
+  return rows.map((row) => ({
+    id: row.request.id,
+    cashierName: row.cashierName,
+    createdAt: row.request.createdAt.toISOString(),
+    payload: row.request.requestedData as DiscountApprovalPayload,
+  }));
+}
+
+export async function decideDiscountApprovalAction(requestId: string, decision: "approve" | "decline"): Promise<ActionState> {
+  const actor = await requireUser();
+  if (actor.role !== "owner") return { error: "Only the Owner can decide discount requests." };
+  if (!uuidSchema.safeParse(requestId).success || (decision !== "approve" && decision !== "decline")) return { error: "Invalid discount approval action." };
+  try {
+    await getDb().transaction(async (tx) => {
+      const [request] = await tx.select().from(discountApprovalRequests)
+        .where(eq(discountApprovalRequests.id, requestId)).for("update").limit(1);
+      if (!request || request.status !== "pending") throw new Error("This discount request has already been handled.");
+      await tx.update(discountApprovalRequests).set({
+        status: decision === "approve" ? "approved" : "declined",
+        decidedBy: actor.id,
+        updatedAt: new Date(),
+      }).where(eq(discountApprovalRequests.id, requestId));
+      await tx.insert(auditLogs).values({
+        actorId: actor.id,
+        action: decision === "approve" ? "sale.discount.approve" : "sale.discount.decline",
+        entityType: "discount_approval",
+        entityId: requestId,
+        details: { requestedBy: request.requestedBy, discount: (request.requestedData as DiscountApprovalPayload).discount },
+      });
+    });
+    revalidatePath("/dashboard");
+    return { success: decision === "approve" ? "Discount approved." : "Discount declined." };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Could not update this discount request." };
+  }
+}
+
+export async function getDiscountApprovalStatusAction(requestId: string): Promise<"pending" | "approved" | "declined" | "consumed" | "missing"> {
+  const actor = await requireUser();
+  if (!uuidSchema.safeParse(requestId).success) return "missing";
+  const [request] = await getDb().select({
+    status: discountApprovalRequests.status,
+    requestedBy: discountApprovalRequests.requestedBy,
+  }).from(discountApprovalRequests).where(eq(discountApprovalRequests.id, requestId)).limit(1);
+  if (!request || (actor.role !== "owner" && request.requestedBy !== actor.id)) return "missing";
+  return ["pending", "approved", "declined", "consumed"].includes(request.status) ? request.status as "pending" | "approved" | "declined" | "consumed" : "missing";
+}
+
 
 
 export async function saveDraftOrderAction(_previous: ActionState, formData: FormData): Promise<ActionState> {
