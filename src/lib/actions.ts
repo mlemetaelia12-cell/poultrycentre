@@ -255,6 +255,7 @@ export async function saveDraftOrderAction(_previous: ActionState, formData: For
   if (draftId && !uuidSchema.safeParse(draftId).success) return { error: "Draft order reference is invalid." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
   if (newCustomerCreditLimit < 0 || newCustomerCreditLimit > 999999999) return { error: "New customer credit limit is invalid." };
+  if (newCustomerCreditLimit < 0 || newCustomerCreditLimit > 999999999) return { error: "New customer credit limit is invalid." };
   if (!lines.length) return { error: "Add at least one product before saving the draft." };
 
   const customerNameInput = safeText(formData.get("customerName"), 180);
