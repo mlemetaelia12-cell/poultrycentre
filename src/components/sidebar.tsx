@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { LayoutDashboard, LogOut, Package, ShoppingCart, CreditCard, History, Users, Settings, ClipboardCheck, Search, type LucideIcon } from "lucide-react";
+import { LayoutDashboard, LogOut, Package, ShoppingCart, CreditCard, History, Users, Settings, ClipboardCheck, Search, Warehouse, type LucideIcon } from "lucide-react";
 import { Logo } from "./logo";
 import { logoutAction } from "@/lib/actions";
 import type { Role } from "@/lib/types";
@@ -26,6 +26,7 @@ export async function Sidebar({ role, displayName, dashboardOnly = false }: { ro
       {!dashboardOnly && <form action="/search" className="mb-5"><label className="sr-only" htmlFor="sidebar-global-search">{locale === "sw" ? "Tafuta" : "Global search"}</label><div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-emerald-100/50"/><input id="sidebar-global-search" name="q" placeholder={locale === "sw" ? "Tafuta..." : "Search anything..."} className="min-h-10 w-full rounded-xl border border-white/10 bg-white/10 pl-9 pr-3 text-xs text-white outline-none placeholder:text-emerald-100/50 focus:border-emerald-300"/></div></form>}
       <nav className="flex-1 space-y-1" aria-label={t(locale, "mainNavigation")}>
         {items.map(({ href, key, icon: Icon }) => <Link key={href} href={href} className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium text-emerald-50/85 transition hover:bg-white/10 hover:text-white"><Icon size={18} strokeWidth={1.8} /><span>{t(locale, key)}</span></Link>)}
+        {!dashboardOnly && hasPermission(role, "inventory:read") && <Link href="/inventory" className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium text-emerald-50/85 transition hover:bg-white/10 hover:text-white"><Warehouse size={18} strokeWidth={1.8} /><span>{locale === "sw" ? "Stoo na stock" : "Inventory"}</span></Link>}
         {!dashboardOnly && (role === "owner" || role === "manager") && <Link href="/business-readiness" className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium text-emerald-50/85 transition hover:bg-white/10 hover:text-white"><ClipboardCheck size={18} strokeWidth={1.8}/><span>{locale === "sw" ? "Maandalizi ya biashara" : "Business readiness"}</span></Link>}
       </nav>
       <div className="mt-6 border-t border-white/10 pt-4">
