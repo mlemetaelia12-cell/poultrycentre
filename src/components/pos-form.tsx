@@ -2,7 +2,7 @@
 
 import { useActionState, useCallback, useEffect, useMemo, useState } from "react";
 import type { ActionState } from "@/lib/actions";
-import { createSaleAction, saveDraftOrderAction } from "@/lib/actions";
+import { createSaleAction, saveDraftOrderAction, createDiscountApprovalRequestAction, getDiscountApprovalStatusAction } from "@/lib/actions";
 import { money } from "@/lib/format";
 import type { Locale } from "@/i18n/messages";
 import { t } from "@/i18n/messages";
@@ -23,9 +23,10 @@ type InitialDraft = {
 
 const paymentOptions = [{ value: "cash", en: "Cash", sw: "Taslimu" }, { value: "mpesa", en: "M-Pesa", sw: "M-Pesa" }, { value: "mixx", en: "Mixx by Yas", sw: "Mixx by Yas" }, { value: "airtel_money", en: "Airtel Money", sw: "Airtel Money" }, { value: "halopesa", en: "HaloPesa", sw: "HaloPesa" }, { value: "bank_transfer", en: "Bank transfer", sw: "Benki" }];
 
-export function PosForm({ products, customers, locale = "en", initialDraft, businessToday }: { products: Product[]; customers: Customer[]; locale?: Locale; initialDraft?: InitialDraft; businessToday: string }) {
+export function PosForm({ products, customers, locale = "en", initialDraft, businessToday, actorRole }: { products: Product[]; customers: Customer[]; locale?: Locale; initialDraft?: InitialDraft; businessToday: string; actorRole: "owner" | "manager" | "cashier" | "stock_attendant" }) {
   const [state, formAction, pending] = useActionState(createSaleAction, {} as ActionState);
   const [draftState, draftFormAction, draftPending] = useActionState(saveDraftOrderAction, {} as ActionState);
+  const [approvalState, approvalFormAction, approvalPending] = useActionState(createDiscountApprovalRequestAction, {} as ActionState);
   const [draftOrderId, setDraftOrderId] = useState("");
   useEffect(() => { if (draftState.draftOrderId) setDraftOrderId(draftState.draftOrderId); }, [draftState.draftOrderId]);
   const [idempotencyKey, setIdempotencyKey] = useState("");
@@ -40,8 +41,9 @@ export function PosForm({ products, customers, locale = "en", initialDraft, busi
     setPayments([{ method: "cash", amount: "", reference: "" }]);
     setDiscount("0");
     setSaleDate(businessToday);
-    setApproverUsername("");
-setApproverPassword("");
+    setDiscountApprovalId("");
+    setDiscountApprovalStatus(null);
+    setDiscountReason("");
     setNotes("");
     setIdempotencyKey(crypto.randomUUID());
   }, [state.success]);
@@ -79,10 +81,29 @@ setApproverPassword("");
   const [dueDate, setDueDate] = useState("");
   const [saleDate, setSaleDate] = useState(businessToday);
   const [discount, setDiscount] = useState("0");
-const [approverUsername, setApproverUsername] = useState("");
-const [approverPassword, setApproverPassword] = useState("");
+const [discountReason, setDiscountReason] = useState("");
+  const [discountApprovalId, setDiscountApprovalId] = useState("");
+  const [discountApprovalStatus, setDiscountApprovalStatus] = useState<"pending" | "approved" | "declined" | "consumed" | "missing" | null>(null);
   const [payments, setPayments] = useState<Payment[]>([{ method: "cash", amount: "", reference: "" }]);
   const [notes, setNotes] = useState("");
+  useEffect(() => {
+    if (!approvalState.approvalRequestId) return;
+    setDiscountApprovalId(approvalState.approvalRequestId);
+    setDiscountApprovalStatus(approvalState.approvalStatus ?? "pending");
+  }, [approvalState.approvalRequestId, approvalState.approvalStatus]);
+  useEffect(() => {
+    if (!discountApprovalId || discountApprovalStatus !== "pending") return;
+    let cancelled = false;
+    const checkStatus = async () => {
+      try {
+        const status = await getDiscountApprovalStatusAction(discountApprovalId);
+        if (!cancelled && status !== "missing") setDiscountApprovalStatus(status);
+      } catch { /* keep the pending state while the connection recovers */ }
+    };
+    void checkStatus();
+    const timer = window.setInterval(() => { void checkStatus(); }, 1800);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [discountApprovalId, discountApprovalStatus]);
   useEffect(() => {
     if (!initialDraft) return;
     setDraftOrderId(initialDraft.id);
@@ -132,7 +153,7 @@ const [approverPassword, setApproverPassword] = useState("");
     <input type="hidden" name="draftOrderId" value={draftOrderId} />
     <input type="hidden" name="items" value={JSON.stringify(cart.map(({ productId, quantity, unitName, unitPrice }) => ({ productId, quantity, unitName, unitPrice })))} />
     <input type="hidden" name="payments" value={JSON.stringify(payments.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: Number(p.amount), reference: p.reference })))} />
-    <input type="hidden" name="saleType" value={saleType} /><input type="hidden" name="customerId" value={customerId} /><input type="hidden" name="dueDate" value={dueDate} /><input type="hidden" name="saleDate" value={saleDate} /><input type="hidden" name="newCustomerName" value={newCustomerName} /><input type="hidden" name="newCustomerPhone" value={newCustomerPhone} /><input type="hidden" name="discount" value={discount} /><input type="hidden" name="notes" value={notes} />
+    <input type="hidden" name="saleType" value={saleType} /><input type="hidden" name="customerId" value={customerId} /><input type="hidden" name="dueDate" value={dueDate} /><input type="hidden" name="saleDate" value={saleDate} /><input type="hidden" name="newCustomerName" value={newCustomerName} /><input type="hidden" name="newCustomerPhone" value={newCustomerPhone} /><input type="hidden" name="discountApprovalId" value={discountApprovalId} /><input type="hidden" name="discountReason" value={discountReason} /><input type="hidden" name="discount" value={discount} /><input type="hidden" name="notes" value={notes} />
     <div className="card flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
       <div><label htmlFor="pos-sale-date" className="field-label mb-0">{sw ? "Tarehe ya mauzo" : "Sale date"}</label><p className="text-[11px] text-slate-500">{sw ? "Tarehe ambayo mauzo yalifanyika." : "The business date when this sale took place."}</p></div>
       <input id="pos-sale-date" type="date" className="field w-full sm:max-w-56" value={saleDate} max={businessToday} onChange={(event) => setSaleDate(event.target.value)} />
@@ -185,41 +206,24 @@ const [approverPassword, setApproverPassword] = useState("");
   />
 </div>
 
-{Number(discount) > 0 && (
+{Number(discount) > 0 && actorRole === "cashier" && (
   <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3">
     <div>
-      <h3 className="text-sm font-bold text-amber-900">
-        {sw ? "Idhini ya Owner / Manager" : "Owner / Manager Approval"}
-      </h3>
-      <p className="mt-1 text-xs text-amber-800">
-        {sw
-          ? "Cashier: Ingiza username na password za Owner au Manager ili kuomba idhini ya punguzo."
-          : "Cashier: Enter the Owner or Manager username and password to request discount approval."}
-      </p>
+      <h3 className="text-sm font-bold text-amber-900">{sw ? "Idhini ya punguzo" : "Discount approval"}</h3>
+      <p className="mt-1 text-xs text-amber-800">{sw ? "Andika sababu ya punguzo, kisha tuma ombi kwa Owner. Mauzo yatafungwa baada ya idhini." : "Explain the discount and send the request to the Owner. The sale can be completed after approval."}</p>
     </div>
-
     <div>
-      <label className="field-label">Username</label>
-      <input
-        className="field"
-        name="approverUsername"
-        autoComplete="off"
-        value={approverUsername}
-        onChange={(e) => setApproverUsername(e.target.value)}
-      />
+      <label className="field-label">{sw ? "Sababu ya punguzo *" : "Reason for discount *"}</label>
+      <textarea className="field" rows={2} maxLength={500} value={discountReason} onChange={(e) => { setDiscountReason(e.target.value); setDiscountApprovalId(""); setDiscountApprovalStatus(null); }} placeholder={sw ? "Mfano: Mteja amenunua bidhaa nyingi..." : "Example: Customer is buying in bulk..."} />
     </div>
-
-    <div>
-      <label className="field-label">Password</label>
-      <input
-        className="field"
-        type="password"
-        name="approverPassword"
-        autoComplete="new-password"
-        value={approverPassword}
-        onChange={(e) => setApproverPassword(e.target.value)}
-      />
-    </div>
+    <button type="submit" formAction={approvalFormAction} disabled={approvalPending || discountReason.trim().length < 5 || cart.length === 0} className="min-h-11 w-full rounded-xl bg-amber-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">
+      {approvalPending ? (sw ? "Inatuma ombi..." : "Sending request...") : (sw ? "Tuma ombi kwa Owner" : "Send request to Owner")}
+    </button>
+    {approvalState.error && <p role="alert" className="rounded-lg bg-red-100 p-2.5 text-xs text-red-800">{approvalState.error}</p>}
+    {approvalState.success && <p role="status" className="rounded-lg bg-white p-2.5 text-xs text-amber-900">{approvalState.success}</p>}
+    {discountApprovalStatus === "pending" && <p className="rounded-lg bg-white p-2.5 text-xs font-semibold text-amber-900">{sw ? "Ombi linasubiri Owner. Mfumo utaangalia majibu moja kwa moja." : "Waiting for the Owner. The status updates automatically."}</p>}
+    {discountApprovalStatus === "approved" && <p className="rounded-lg bg-emerald-100 p-2.5 text-xs font-bold text-emerald-800">{sw ? "Punguzo limeidhinishwa. Unaweza kukamilisha mauzo." : "Discount approved. You can complete the sale."}</p>}
+    {discountApprovalStatus === "declined" && <p className="rounded-lg bg-red-100 p-2.5 text-xs font-semibold text-red-800">{sw ? "Ombi limekataliwa. Rekebisha punguzo au tuma ombi jipya." : "Request declined. Adjust the discount or send a new request."}</p>}
   </div>
 )}
           <div><label className="field-label">{t(locale, "deliveryNotes")}</label><textarea className="field" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={locale === "sw" ? "Mfano: Moshi, stendi ya mabasi; tuma kwa basi la saa 10..." : "Example: Moshi bus stand; send by the 10 AM bus..."} /><p className="mt-1 text-[10px] leading-4 text-slate-500">{t(locale, "deliveryHelp")}</p></div>
@@ -308,7 +312,8 @@ const [approverPassword, setApproverPassword] = useState("");
     cart.length === 0 ||
     total <= 0 ||
     paid > total + 0.001 ||
-    (due > 0 && !customerId)
+    (due > 0 && !customerId && !newCustomerName.trim()) ||
+    (actorRole === "cashier" && Number(discount) > 0 && discountApprovalStatus !== "approved")
   }
   style={{
     display: "block",
