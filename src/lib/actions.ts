@@ -408,7 +408,7 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
   const dueDate = safeText(formData.get("dueDate"), 10);
   const saleDate = safeText(formData.get("saleDate"), 10) || todayDateTz();
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(saleDate) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) return { error: "Choose a valid sale date that is today or earlier." };
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(saleDate) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) return { error: "Choose a valid sale date that is today or earlier." };
   if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || new Date(`${dueDate}T00:00:00Z`).toISOString().slice(0, 10) !== dueDate || dueDate < todayDateTz())) return { error: "Choose a valid credit due date that is today or later." };
   const saleType = formData.get("saleType") === "wholesale" ? "wholesale" : "retail";
   const discount = safeNumber(formData.get("discount"), 0);
