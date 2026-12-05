@@ -802,14 +802,21 @@ export async function adjustStockAction(_previous: ActionState, formData: FormDa
   if (parsed.data.direction === "out" && actor.role !== "owner" && actor.role !== "manager") return { error: "Only an owner or manager can approve stock removal adjustments." };
   try {
     await getDb().transaction(async (tx) => {
+      const [mainStore] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+      if (!mainStore) throw new Error("Main Store is not configured.");
       const [batch] = await tx.select().from(batches).where(and(eq(batches.id, parsed.data.batchId), eq(batches.productId, parsed.data.productId))).for("update").limit(1);
       if (!batch) throw new Error("Selected batch was not found.");
+      const [storeBalance] = await tx.select().from(storeStock).where(and(eq(storeStock.storeId, mainStore.id), eq(storeStock.batchId, batch.id))).for("update").limit(1);
+      const storeCurrent = Number(storeBalance?.quantity ?? 0);
       const current = Number(batch.quantityRemaining);
       const next = parsed.data.direction === "in" ? current + parsed.data.quantity : current - parsed.data.quantity;
-      if (next < -0.000001) throw new Error("Adjustment cannot make stock negative.");
+      const storeNext = parsed.data.direction === "in" ? storeCurrent + parsed.data.quantity : storeCurrent - parsed.data.quantity;
+      if (next < -0.000001 || storeNext < -0.000001) throw new Error("Adjustment cannot make Main Store stock negative.");
       await tx.update(batches).set({ quantityRemaining: Math.max(0, next).toFixed(3) }).where(eq(batches.id, batch.id));
+      if (storeBalance) await tx.update(storeStock).set({ quantity: Math.max(0, storeNext).toFixed(3), updatedAt: new Date() }).where(eq(storeStock.id, storeBalance.id));
+      else if (parsed.data.direction === "in") await tx.insert(storeStock).values({ storeId: mainStore.id, batchId: batch.id, quantity: parsed.data.quantity.toFixed(3) });
       const movement = parsed.data.direction === "in" ? "adjustment_in" : parsed.data.reasonType === "damage" ? "damage" : parsed.data.reasonType === "expiry" ? "expiry" : parsed.data.reasonType === "loss" ? "loss" : "adjustment_out";
-      await tx.insert(stockMovements).values({ productId: batch.productId, batchId: batch.id, movementType: movement, quantity: (parsed.data.direction === "in" ? parsed.data.quantity : -parsed.data.quantity).toFixed(3), reason: parsed.data.reason, actorId: actor.id });
+      await tx.insert(stockMovements).values({ productId: batch.productId, batchId: batch.id, storeId: mainStore.id, movementType: movement, quantity: (parsed.data.direction === "in" ? parsed.data.quantity : -parsed.data.quantity).toFixed(3), reason: parsed.data.reason, actorId: actor.id });
       await tx.insert(auditLogs).values({ actorId: actor.id, action: "inventory.adjust", entityType: "batch", entityId: batch.id, details: { direction: parsed.data.direction, reasonType: parsed.data.reasonType, quantity: parsed.data.quantity, reason: parsed.data.reason } });
       await tx.insert(notifications).values({ type: "stock_adjustment", title: "Stock adjustment recorded", message: `${parsed.data.quantity} units adjusted: ${parsed.data.reason}`, recordType: "batch", recordId: batch.id });
     });
