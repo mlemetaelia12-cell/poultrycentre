@@ -795,7 +795,7 @@ export async function createStaffAction(_previous: ActionState, formData: FormDa
   if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Select a valid assigned store." };
   const db = getDb();
   const [mainStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
-  const assignedStoreId = requestedStoreId || (parsed.data.role === "cashier" ? mainStore?.id ?? null : null);
+  const assignedStoreId = requestedStoreId || (parsed.data.role === "cashier" || parsed.data.role === "stock_attendant" ? mainStore?.id ?? null : null);
   if (assignedStoreId) {
     const [activeStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, assignedStoreId), eq(stores.active, true))).limit(1);
     if (!activeStore) return { error: "The assigned store is unavailable." };
