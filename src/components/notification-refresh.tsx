@@ -4,10 +4,11 @@ import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { getUnreadNotificationCountAction } from "@/lib/actions";
 
-export function NotificationRefresh({ initialCount }: { initialCount: number }) {
+export function NotificationRefresh({ initialCount, enabled = true }: { initialCount: number; enabled?: boolean }) {
   const router = useRouter();
   const lastCount = useRef(initialCount);
   useEffect(() => {
+    if (!enabled) return;
     lastCount.current = initialCount;
     const poll = async () => {
       try {
@@ -22,6 +23,6 @@ export function NotificationRefresh({ initialCount }: { initialCount: number }) 
     };
     const timer = setInterval(() => { void poll(); }, 5000);
     return () => clearInterval(timer);
-  }, [initialCount, router]);
+  }, [enabled, initialCount, router]);
   return null;
 }
