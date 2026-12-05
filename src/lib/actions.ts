@@ -403,6 +403,8 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
     paymentLines = parseJson(formData.get("payments"), salePaymentsSchema);
   } catch (error) { return { error: error instanceof Error ? error.message : "Sale details are invalid." }; }
   const customerId = safeText(formData.get("customerId"), 36);
+  const newCustomerName = safeText(formData.get("newCustomerName"), 180);
+  const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
   const draftOrderId = safeText(formData.get("draftOrderId"), 36);
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
@@ -585,17 +587,36 @@ if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
       const paidCents = paymentLines.reduce((sum, item) => sum + toCents(item.amount), 0);
       if (paidCents > totalCents) throw new Error("Payment total cannot be greater than the sale total.");
       const dueCents = totalCents - paidCents;
-      if (dueCents > 0 && !customerId) throw new Error("Select a customer before completing a credit or partially paid sale.");
-      if (dueCents > 0 && customerId) {
-        const [customer] = await tx.select().from(customers).where(and(eq(customers.id, customerId), eq(customers.active, true))).for("update").limit(1);
+      let saleCustomerId = customerId;
+      if (!saleCustomerId && newCustomerName) {
+        if (newCustomerName.length < 2) throw new Error("Enter the new customer's full name.");
+        const [createdCustomer] = await tx.insert(customers).values({
+          name: newCustomerName,
+          phone: newCustomerPhone || null,
+          customerType: saleType,
+          creditLimit: (dueCents / 100).toFixed(2),
+          active: true,
+        }).returning({ id: customers.id });
+        saleCustomerId = createdCustomer.id;
+        await tx.insert(auditLogs).values({
+          actorId: actor.id,
+          action: "customer.create.from_pos",
+          entityType: "customer",
+          entityId: createdCustomer.id,
+          details: { name: newCustomerName, phone: newCustomerPhone || null, initialCreditLimit: dueCents / 100 },
+        });
+      }
+      if (dueCents > 0 && !saleCustomerId) throw new Error("Choose an existing customer or add the customer's name and phone before recording credit.");
+      if (dueCents > 0 && saleCustomerId) {
+        const [customer] = await tx.select().from(customers).where(and(eq(customers.id, saleCustomerId), eq(customers.active, true))).for("update").limit(1);
         if (!customer) throw new Error("The selected customer is unavailable.");
-        const debtRows = await tx.select({ balance: sql<string>`COALESCE(SUM(CASE WHEN ${debtTransactions.transactionType} = 'debit' THEN ${debtTransactions.amount} WHEN ${debtTransactions.transactionType} = 'credit' THEN -${debtTransactions.amount} ELSE 0 END), 0)` }).from(debtTransactions).where(eq(debtTransactions.customerId, customerId));
+        const debtRows = await tx.select({ balance: sql<string>`COALESCE(SUM(CASE WHEN ${debtTransactions.transactionType} = 'debit' THEN ${debtTransactions.amount} WHEN ${debtTransactions.transactionType} = 'credit' THEN -${debtTransactions.amount} ELSE 0 END), 0)` }).from(debtTransactions).where(eq(debtTransactions.customerId, saleCustomerId));
         const currentDebt = Number(debtRows[0]?.balance ?? 0);
         if (Number(customer.creditLimit) <= 0 || currentDebt + dueCents / 100 > Number(customer.creditLimit)) throw new Error("This sale would exceed the customer's credit limit.");
       }
       const receiptNumber = `PC-${saleDate.replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
       const [sale] = await tx.insert(sales).values({
-        receiptNumber, customerId: customerId || null, saleDate, saleType, subtotal: (subtotalCents / 100).toFixed(2), discount: (discountCents / 100).toFixed(2),
+        receiptNumber, customerId: saleCustomerId || null, saleDate, saleType, subtotal: (subtotalCents / 100).toFixed(2), discount: (discountCents / 100).toFixed(2),
         total: (totalCents / 100).toFixed(2), amountPaid: (paidCents / 100).toFixed(2), balanceDue: (dueCents / 100).toFixed(2),
         status: dueCents === 0 ? "completed" : paidCents === 0 ? "credit" : "partial", notes: notes || null, createdBy: actor.id,
       }).returning({ id: sales.id });
@@ -622,10 +643,10 @@ if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
         }
       }
       for (const payment of paymentLines) {
-        const [paymentRow] = await tx.insert(payments).values({ saleId: sale.id, customerId: customerId || null, amount: (toCents(payment.amount) / 100).toFixed(2), method: payment.method as PaymentMethod, reference: payment.reference || null, paymentType: "sale", receivedBy: actor.id }).returning({ id: payments.id });
+        const [paymentRow] = await tx.insert(payments).values({ saleId: sale.id, customerId: saleCustomerId || null, amount: (toCents(payment.amount) / 100).toFixed(2), method: payment.method as PaymentMethod, reference: payment.reference || null, paymentType: "sale", receivedBy: actor.id }).returning({ id: payments.id });
         await tx.insert(paymentAllocations).values({ paymentId: paymentRow.id, saleId: sale.id, amount: (toCents(payment.amount) / 100).toFixed(2) });
       }
-      if (dueCents > 0 && customerId) await tx.insert(debtTransactions).values({ customerId, saleId: sale.id, transactionType: "debit", amount: (dueCents / 100).toFixed(2), dueDate: dueDate || null, createdBy: actor.id, notes: `Balance from ${receiptNumber}` });
+      if (dueCents > 0 && saleCustomerId) await tx.insert(debtTransactions).values({ customerId: saleCustomerId, saleId: sale.id, transactionType: "debit", amount: (dueCents / 100).toFixed(2), dueDate: dueDate || null, createdBy: actor.id, notes: `Balance from ${receiptNumber}` });
       await tx.insert(auditLogs).values({ actorId: actor.id, action: "sale.create", entityType: "sale", entityId: sale.id, details: { receiptNumber, total: totalCents / 100, paid: paidCents / 100, due: dueCents / 100 } });
       if (discountApproverId) {
   await tx.insert(auditLogs).values({
