@@ -7,7 +7,7 @@ import { getDashboardData } from "@/lib/dashboard-data";
 import { getDb } from "@/db";
 import { discountApprovalRequests, users } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
-import { decideDiscountApprovalAction } from "@/lib/actions";
+import { DiscountApprovalPopup } from "@/components/discount-approval-popup";
 import { requireUser } from "@/lib/auth";
 import { money } from "@/lib/format";
 import { getLocale, t } from "@/i18n/server";
@@ -41,30 +41,8 @@ export default async function DashboardPage() {
       description={sw ? "Picha ya haraka ya kinachoendelea kwenye biashara yako." : "A live snapshot of what is happening across your business."}
       action={<span className="rounded-full bg-forest-50 px-3 py-1.5 text-[11px] font-semibold text-forest-700">{today}</span>} />
 
-    {user.role === "owner" && pendingDiscounts.length > 0 && <section className="card mb-5 overflow-hidden border-amber-200">
-      <div className="border-b border-amber-100 bg-amber-50/70 px-4 py-4 sm:px-5">
-        <h2 className="section-title text-amber-950">{sw ? "Maombi ya idhini ya punguzo" : "Discount approvals"}</h2>
-        <p className="section-subtitle">{sw ? "Kagua bidhaa, kiasi na sababu kabla ya kuidhinisha." : "Review the items, amount and reason before approving."}</p>
-      </div>
-      <div className="divide-y divide-slate-100">
-        {pendingDiscounts.map((request) => {
-          const items = Array.isArray(request.orderSummary) ? request.orderSummary as Array<{ productName: string; quantity: number; unitName: string; unitPrice: number }> : [];
-          return <article key={request.id} className="space-y-3 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div><p className="text-sm font-bold text-slate-900">{request.cashier}</p><p className="text-[11px] text-slate-500">{new Date(request.createdAt).toLocaleString(sw ? "sw-TZ" : "en-TZ", { timeZone: "Africa/Dar_es_Salaam" })}</p></div>
-              <p className="text-lg font-extrabold text-amber-800">{money(Number(request.discount))}</p>
-            </div>
-            <p className="text-xs text-slate-600">{sw ? "Jumla kabla ya punguzo:" : "Subtotal:"} <strong>{money(Number(request.subtotal))}</strong></p>
-            <p className="text-xs text-slate-700">{sw ? "Sababu:" : "Reason:"} {request.reason}</p>
-            <ul className="space-y-1 rounded-xl bg-slate-50 p-3">{items.map((item, index) => <li key={index} className="text-xs text-slate-700">{item.productName} · {item.quantity} × {item.unitName} · {money(item.unitPrice)}</li>)}</ul>
-            <div className="flex flex-wrap gap-2">
-              <form action={decideDiscountApprovalAction}><input type="hidden" name="requestId" value={request.id}/><button name="decision" value="approved" className="min-h-11 rounded-xl bg-forest-700 px-4 py-2 text-xs font-bold text-white">{sw ? "Idhinisha" : "Approve"}</button></form>
-              <form action={decideDiscountApprovalAction}><input type="hidden" name="requestId" value={request.id}/><button name="decision" value="declined" className="min-h-11 rounded-xl border border-red-200 px-4 py-2 text-xs font-bold text-red-700">{sw ? "Kataa" : "Decline"}</button></form>
-            </div>
-          </article>;
-        })}
-      </div>
-    </section>}
+    {user.role === "owner" && <DiscountApprovalPopup requests={pendingDiscounts} locale={locale} />}
+
     <section className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
       {data.showSales && <StatCard label={t(locale, "todaySales")} value={money(data.todaySales)} icon={<ReceiptText size={18} />} />}
       {ownerView && <StatCard label={sw ? "Faida halisi leo" : "Net profit today"} value={money(data.todayProfit)} icon={<Coins size={18} />} accent="green" />}
