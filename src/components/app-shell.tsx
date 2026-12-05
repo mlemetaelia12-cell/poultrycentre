@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Search, Bell } from "lucide-react";
-import { and, count, eq, isNull, or } from "drizzle-orm";
+import { and, count, eq, isNull, ne, or } from "drizzle-orm";
 import { getDb } from "@/db";
-import { notifications } from "@/db/schema";
+import { notifications, discountApprovalRequests } from "@/db/schema";
 import type { SessionUser } from "@/lib/types";
 import { Sidebar } from "./sidebar";
 import { Mark } from "./logo";
@@ -15,8 +15,15 @@ import { NotificationRefresh } from "./notification-refresh";
 export async function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
   const locale = await getLocale();
   const dashboardOnly = user.accessMode === "dashboard";
-  const unreadRows = await getDb().select({ total: count() }).from(notifications).where(and(isNull(notifications.readAt), or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, user.id))));
-  const unreadCount = unreadRows[0]?.total ?? 0;
+  const [unreadRows, pendingApprovalRows] = await Promise.all([
+    getDb().select({ total: count() }).from(notifications).where(and(
+      isNull(notifications.readAt),
+      or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, user.id)),
+      or(isNull(notifications.recordType), ne(notifications.recordType, "discount_approval")),
+    )),
+    user.role === "owner" ? getDb().select({ total: count() }).from(discountApprovalRequests).where(eq(discountApprovalRequests.status, "pending")) : Promise.resolve([{ total: 0 }]),
+  ]);
+  const unreadCount = (unreadRows[0]?.total ?? 0) + (pendingApprovalRows[0]?.total ?? 0);
   return (
     <div className="min-h-screen bg-canvas lg:flex">
       <Sidebar role={user.role} displayName={user.displayName} dashboardOnly={dashboardOnly} />
