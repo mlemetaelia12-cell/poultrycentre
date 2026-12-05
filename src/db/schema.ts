@@ -188,6 +188,7 @@ export const sales = pgTable("sales", {
   id: uuid("id").defaultRandom().primaryKey(),
   receiptNumber: varchar("receipt_number", { length: 40 }).notNull(),
   customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
+  saleDate: date("sale_date").notNull().default(sql`CURRENT_DATE`),
   saleType: varchar("sale_type", { length: 16 }).notNull().default("retail"),
   subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),
   discount: numeric("discount", { precision: 14, scale: 2 }).notNull().default("0"),
@@ -198,7 +199,7 @@ export const sales = pgTable("sales", {
   notes: text("notes"),
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => ({ receiptUq: uniqueIndex("sales_receipt_number_uq").on(t.receiptNumber), createdIdx: index("sales_created_at_idx").on(t.createdAt) }));
+}, (t) => ({ receiptUq: uniqueIndex("sales_receipt_number_uq").on(t.receiptNumber), createdIdx: index("sales_created_at_idx").on(t.createdAt), saleDateIdx: index("sales_sale_date_idx").on(t.saleDate) }));
 
 export const saleItems = pgTable("sale_items", {
   id: uuid("id").defaultRandom().primaryKey(),
