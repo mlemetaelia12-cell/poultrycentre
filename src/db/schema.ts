@@ -322,6 +322,7 @@ export const discountApprovalRequests = pgTable("discount_approval_requests", {
   subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),
   discount: numeric("discount", { precision: 14, scale: 2 }).notNull(),
   reason: text("reason").notNull(),
+  fingerprint: varchar("fingerprint", { length: 64 }).notNull(),
   orderSummary: jsonb("order_summary").notNull(),
   salePayload: jsonb("sale_payload").notNull(),
   decisionNote: text("decision_note"),
