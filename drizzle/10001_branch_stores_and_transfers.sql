@@ -65,3 +65,10 @@ SELECT '00000000-0000-4000-8000-000000000001', id, quantity_remaining
 FROM batches
 WHERE quantity_remaining > 0
 ON CONFLICT (batch_id, store_id) DO UPDATE SET quantity = EXCLUDED.quantity, updated_at = now();
+
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS store_id uuid REFERENCES stores(id);
+ALTER TABLE purchases ADD COLUMN IF NOT EXISTS store_id uuid REFERENCES stores(id);
+ALTER TABLE discount_approval_requests ADD COLUMN IF NOT EXISTS store_id uuid REFERENCES stores(id);
+UPDATE sales SET store_id = '00000000-0000-4000-8000-000000000001' WHERE store_id IS NULL;
+UPDATE purchases SET store_id = '00000000-0000-4000-8000-000000000001' WHERE store_id IS NULL;
+CREATE INDEX IF NOT EXISTS sales_store_date_idx ON sales(store_id, sale_date);
