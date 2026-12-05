@@ -33,6 +33,10 @@ export function PosForm({ products, customers, locale = "en", initialDraft, busi
   useEffect(() => {
     if (!state.success) return;
     setCart([]);
+    setAddNewCustomer(false);
+    setNewCustomerName("");
+    setNewCustomerPhone("");
+    setCustomerId("");
     setPayments([{ method: "cash", amount: "", reference: "" }]);
     setDiscount("0");
     setSaleDate(businessToday);
@@ -69,6 +73,9 @@ setApproverPassword("");
   const [quantity, setQuantity] = useState("1");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customerId, setCustomerId] = useState("");
+  const [addNewCustomer, setAddNewCustomer] = useState(false);
+  const [newCustomerName, setNewCustomerName] = useState("");
+  const [newCustomerPhone, setNewCustomerPhone] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [saleDate, setSaleDate] = useState(businessToday);
   const [discount, setDiscount] = useState("0");
@@ -117,7 +124,7 @@ const [approverPassword, setApproverPassword] = useState("");
     setSaleType(value);
     setCart([]);
   }
-  const selectedCustomer = customers.find((customer) => customer.id === customerId);
+  const selectedCustomer = addNewCustomer ? undefined : customers.find((customer) => customer.id === customerId);
   const sw = locale === "sw";
 
   return <form action={formAction} className="min-w-0 space-y-5">
@@ -125,7 +132,7 @@ const [approverPassword, setApproverPassword] = useState("");
     <input type="hidden" name="draftOrderId" value={draftOrderId} />
     <input type="hidden" name="items" value={JSON.stringify(cart.map(({ productId, quantity, unitName, unitPrice }) => ({ productId, quantity, unitName, unitPrice })))} />
     <input type="hidden" name="payments" value={JSON.stringify(payments.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: Number(p.amount), reference: p.reference })))} />
-    <input type="hidden" name="saleType" value={saleType} /><input type="hidden" name="customerId" value={customerId} /><input type="hidden" name="dueDate" value={dueDate} /><input type="hidden" name="saleDate" value={saleDate} /><input type="hidden" name="discount" value={discount} /><input type="hidden" name="notes" value={notes} />
+    <input type="hidden" name="saleType" value={saleType} /><input type="hidden" name="customerId" value={customerId} /><input type="hidden" name="dueDate" value={dueDate} /><input type="hidden" name="saleDate" value={saleDate} /><input type="hidden" name="newCustomerName" value={newCustomerName} /><input type="hidden" name="newCustomerPhone" value={newCustomerPhone} /><input type="hidden" name="discount" value={discount} /><input type="hidden" name="notes" value={notes} />
     <div className="card flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
       <div><label htmlFor="pos-sale-date" className="field-label mb-0">{sw ? "Tarehe ya mauzo" : "Sale date"}</label><p className="text-[11px] text-slate-500">{sw ? "Tarehe ambayo mauzo yalifanyika." : "The business date when this sale took place."}</p></div>
       <input id="pos-sale-date" type="date" className="field w-full sm:max-w-56" value={saleDate} max={businessToday} onChange={(event) => setSaleDate(event.target.value)} />
@@ -145,7 +152,22 @@ const [approverPassword, setApproverPassword] = useState("");
         </tbody></table></div>
       </div>
       <div className="space-y-4">
-        <section className="card p-4"><h2 className="section-title">{sw ? "Mteja na malipo" : "Customer & payment"}</h2><div className="mt-4 space-y-3"><div><label className="field-label">{sw ? "Mteja (lazima kwa mauzo ya deni)" : "Customer (required for credit)"}</label><select className="field" value={customerId} onChange={(e) => setCustomerId(e.target.value)}><option value="">{sw ? "Mteja wa kawaida / hakuna deni" : "Walk-in customer / no credit"}</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ` Â· ${customer.phone}` : ""}</option>)}</select></div>{selectedCustomer && <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">{sw ? "Kikomo cha deni la mteja:" : "Customer credit limit:"} <strong>{money(selectedCustomer.creditLimit)}</strong></p>}
+        <section className="card p-4"><h2 className="section-title">{sw ? "Mteja na malipo" : "Customer & payment"}</h2><div className="mt-4 space-y-3"><div>
+            {!addNewCustomer ? <>
+              <label className="field-label">{sw ? "Mteja (lazima kwa mauzo ya deni)" : "Customer (required for credit)"}</label>
+              <select className="field" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+                <option value="">{sw ? "Mteja wa kawaida / hakuna deni" : "Walk-in customer / no credit"}</option>
+                {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ` · ${customer.phone}` : ""}</option>)}
+              </select>
+              <button type="button" onClick={() => { setCustomerId(""); setAddNewCustomer(true); }} className="mt-2 text-xs font-bold text-forest-700">{sw ? "+ Sajili mteja mpya hapa" : "+ Register a new customer here"}</button>
+            </> : <>
+              <div className="mb-2 flex items-center justify-between gap-2"><label className="field-label mb-0">{sw ? "Taarifa za mteja mpya" : "New customer details"}</label><button type="button" onClick={() => { setAddNewCustomer(false); setNewCustomerName(""); setNewCustomerPhone(""); }} className="text-xs font-semibold text-slate-500">{sw ? "Chagua aliyepo" : "Choose existing"}</button></div>
+              <input className="field mb-2" value={newCustomerName} onChange={(e) => setNewCustomerName(e.target.value)} placeholder={sw ? "Jina kamili la mteja *" : "Customer full name *"} maxLength={180} />
+              <input className="field" value={newCustomerPhone} onChange={(e) => setNewCustomerPhone(e.target.value)} placeholder={sw ? "Namba ya simu (hiari)" : "Phone number (optional)"} maxLength={32} />
+              <p className="mt-1 text-[10px] text-slate-500">{sw ? "Mteja atahifadhiwa pamoja na mauzo haya. Kikomo chake cha mwanzo kitakuwa deni la mauzo haya." : "The customer will be saved with this sale. Their initial credit limit will match this sale's outstanding balance."}</p>
+            </>}
+          </div>
+          {selectedCustomer && <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">{sw ? "Kikomo cha deni la mteja:" : "Customer credit limit:"} <strong>{money(selectedCustomer.creditLimit)}</strong></p>}
           <div className="flex items-center justify-between"><h3 className="text-xs font-bold text-slate-700">{sw ? "Gawa malipo" : "Split payments"}</h3><button type="button" onClick={() => setPayments((current) => [...current, { method: "mpesa", amount: "", reference: "" }])} className="text-xs font-semibold text-forest-700">{sw ? "+ Ongeza malipo" : "+ Add payment"}</button></div>
           {payments.map((payment, index) => <div key={index} className="grid grid-cols-[1fr_1fr_auto] gap-2"><select className="field" value={payment.method} onChange={(e) => setPayments((current) => current.map((p, i) => i === index ? { ...p, method: e.target.value } : p))}>{paymentOptions.map((option) => <option key={option.value} value={option.value}>{sw ? option.sw : option.en}</option>)}</select><input className="field" type="number" min="0" step="0.01" placeholder={sw ? "Kiasi" : "Amount"} value={payment.amount} onChange={(e) => setPayments((current) => current.map((p, i) => i === index ? { ...p, amount: e.target.value } : p))} /><button type="button" aria-label="Remove payment" onClick={() => setPayments((current) => current.filter((_, i) => i !== index))} className="px-2 text-xs text-red-600">Ã—</button><input className="field col-span-3" placeholder={sw ? "Namba ya muamala (si lazima)" : "Payment reference (optional)"} value={payment.reference} onChange={(e) => setPayments((current) => current.map((p, i) => i === index ? { ...p, reference: e.target.value } : p))} /></div>)}
           {due > 0 && <div><label className="field-label">{sw ? "Tarehe ya kulipa deni (si lazima)" : "Credit due date (optional)"}</label><input className="field" type="date" min={new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Dar_es_Salaam" })} value={dueDate} onChange={(e) => setDueDate(e.target.value)} /><p className="mt-1 text-[10px] text-slate-500">{sw ? "Weka tarehe ambayo mteja anatarajiwa kulipa deni." : "Set when the customer should clear the outstanding balance."}</p></div>}
