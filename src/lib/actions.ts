@@ -3,7 +3,7 @@
 import "server-only";
 import argon2 from "argon2";
 import { randomUUID } from "node:crypto";
-import { and, asc, count, eq, gt, gte, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -892,14 +892,14 @@ export async function markNotificationReadAction(formData: FormData) {
   const actor = await requirePermission("notifications:write", true);
   const id = safeText(formData.get("id"), 36);
   if (!uuidSchema.safeParse(id).success) return;
-  await getDb().update(notifications).set({ readAt: new Date() }).where(eq(notifications.id, id));
+  await getDb().update(notifications).set({ readAt: new Date() }).where(and(eq(notifications.id, id), or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, actor.id))));
   await writeAudit(actor.id, "notification.read", "notification", id);
   revalidatePath("/notifications");
 }
 
 export async function markAllNotificationsReadAction() {
   const actor = await requirePermission("notifications:write", true);
-  await getDb().update(notifications).set({ readAt: new Date() }).where(isNull(notifications.readAt));
+  await getDb().update(notifications).set({ readAt: new Date() }).where(and(isNull(notifications.readAt), or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, actor.id))));
   await writeAudit(actor.id, "notification.read_all", "notification", null);
   revalidatePath("/notifications");
 }
