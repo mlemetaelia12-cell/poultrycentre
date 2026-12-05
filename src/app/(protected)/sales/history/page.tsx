@@ -10,8 +10,11 @@ import { getLocale, t } from "@/i18n/server";
 
 const PAGE_SIZE = 25;
 const isDate = (value: string | undefined): value is string => Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime()) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value);
-const dayStart = (value: string) => new Date(`${value}T00:00:00+03:00`);
-const nextDay = (value: string) => new Date(dayStart(value).getTime() + 24 * 60 * 60 * 1000);
+const nextDay = (value: string) => {
+  const date = new Date(`${value}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+};
 
 export default async function SalesHistoryPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string; q?: string; page?: string }> }) {
   const actor = await requirePermission("sales:read");
@@ -28,8 +31,8 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
     return db.select({ saleId: saleItems.saleId }).from(saleItems).innerJoin(products, eq(saleItems.productId, products.id)).where(ilike(products.name, `%${search}%`));
   }
   const filters: SQL[] = [];
-  if (from) filters.push(gte(sales.createdAt, dayStart(from)));
-  if (to) filters.push(lt(sales.createdAt, nextDay(to)));
+  if (from) filters.push(gte(sales.saleDate, from));
+  if (to) filters.push(lt(sales.saleDate, nextDay(to)));
   if (actor.role === "cashier") filters.push(eq(sales.createdBy, actor.id));
   if (query) filters.push(or(
     ilike(sales.receiptNumber, `%${query}%`),
@@ -40,7 +43,7 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
   const condition = filters.length ? and(...filters) : undefined;
   const [totalRows, rows] = await Promise.all([
     db.select({ value: count() }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id)).innerJoin(users, eq(sales.createdBy, users.id)).where(condition),
-    db.select({ sale: sales, customer: customers.name, cashier: users.displayName }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id)).innerJoin(users, eq(sales.createdBy, users.id)).where(condition).orderBy(desc(sales.createdAt)).limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE),
+    db.select({ sale: sales, customer: customers.name, cashier: users.displayName }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id)).innerJoin(users, eq(sales.createdBy, users.id)).where(condition).orderBy(desc(sales.saleDate), desc(sales.createdAt)).limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE),
   ]);
   const total = Number(totalRows[0]?.value ?? 0);
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
