@@ -10,6 +10,7 @@ import { Mark } from "./logo";
 import { getLocale, t } from "@/i18n/server";
 import { setLanguageAction } from "@/lib/actions";
 import { FirstRunGuide } from "./first-run-guide";
+import { NotificationRefresh } from "./notification-refresh";
 
 export async function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
   const locale = await getLocale();
