@@ -21,7 +21,8 @@ export const accessModeEnum = pgEnum("access_mode", ["full", "dashboard"]);
 export const listingStatusEnum = pgEnum("record_status", ["active", "void", "draft"]);
 export const paymentMethodEnum = pgEnum("payment_method", ["cash", "mpesa", "mixx", "airtel_money", "halopesa", "bank_transfer"]);
 export const saleStatusEnum = pgEnum("sale_status", ["completed", "partial", "credit", "void"]);
-export const movementTypeEnum = pgEnum("movement_type", ["purchase", "sale", "adjustment_in", "adjustment_out", "damage", "expiry", "loss", "exchange_in", "exchange_out", "void_sale"]);
+export const movementTypeEnum = pgEnum("movement_type", ["purchase", "sale", "adjustment_in", "adjustment_out", "damage", "expiry", "loss", "exchange_in", "exchange_out", "void_sale", "transfer_in", "transfer_out"]);
+export const locationTypeEnum = pgEnum("location_type", ["warehouse", "shop"]);
 export const notificationTypeEnum = pgEnum("notification_type", ["low_stock", "expiry", "expired", "overdue_debt", "cash_discrepancy", "discount", "stock_adjustment", "security", "system"]);
 
 export const users = pgTable("users", {
@@ -37,6 +38,24 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({ usernameUq: uniqueIndex("users_username_uq").on(t.username), singleOwnerUq: uniqueIndex("users_single_owner_uq").on(t.role).where(sql`${t.role} = 'owner'`) }));
+
+export const warehouses = pgTable("warehouses", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: varchar("name", { length: 120 }).notNull(),
+  code: varchar("code", { length: 40 }).notNull(),
+  locationType: locationTypeEnum("location_type").notNull(),
+  address: text("address"),
+  active: boolean("active").notNull().default(true),
+  isDefault: boolean("is_default").notNull().default(false),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  codeUq: uniqueIndex("warehouses_code_uq").on(t.code),
+  defaultTypeUq: uniqueIndex("warehouses_default_type_uq").on(t.locationType).where(sql.raw('"is_default" = true')),
+  activeTypeIdx: index("warehouses_active_type_idx").on(t.locationType, t.active),
+}));
+
 
 export const sessions = pgTable("sessions", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -144,6 +163,7 @@ export const purchases = pgTable("purchases", {
   reference: varchar("reference", { length: 40 }).notNull(),
   supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
   invoiceNumber: varchar("invoice_number", { length: 100 }),
+  warehouseId: uuid("warehouse_id").notNull().references(() => warehouses.id, { onDelete: "restrict" }),
   purchasedAt: timestamp("purchased_at", { withTimezone: true }).notNull().defaultNow(),
   subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),
   notes: text("notes"),
@@ -175,6 +195,7 @@ export const purchaseItems = pgTable("purchase_items", {
 export const batches = pgTable("batches", {
   id: uuid("id").defaultRandom().primaryKey(),
   productId: uuid("product_id").notNull().references(() => products.id),
+  warehouseId: uuid("warehouse_id").notNull().references(() => warehouses.id, { onDelete: "restrict" }),
   batchNumber: varchar("batch_number", { length: 100 }).notNull(),
   expiryDate: date("expiry_date").notNull(),
   quantityReceived: numeric("quantity_received", { precision: 14, scale: 3 }).notNull(),
@@ -189,6 +210,7 @@ export const sales = pgTable("sales", {
   receiptNumber: varchar("receipt_number", { length: 40 }).notNull(),
   customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
   saleDate: date("sale_date").notNull().default(sql`CURRENT_DATE`),
+  warehouseId: uuid("warehouse_id").notNull().references(() => warehouses.id, { onDelete: "restrict" }),
   saleType: varchar("sale_type", { length: 16 }).notNull().default("retail"),
   subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),
   discount: numeric("discount", { precision: 14, scale: 2 }).notNull().default("0"),
@@ -263,6 +285,7 @@ export const stockMovements = pgTable("stock_movements", {
   id: uuid("id").defaultRandom().primaryKey(),
   productId: uuid("product_id").notNull().references(() => products.id),
   batchId: uuid("batch_id").references(() => batches.id),
+  warehouseId: uuid("warehouse_id").references(() => warehouses.id, { onDelete: "restrict" }),
   movementType: movementTypeEnum("movement_type").notNull(),
   quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull(),
   referenceType: varchar("reference_type", { length: 40 }),
@@ -271,6 +294,38 @@ export const stockMovements = pgTable("stock_movements", {
   actorId: uuid("actor_id").notNull().references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({ productIdx: index("stock_movements_product_created_idx").on(t.productId, t.createdAt) }));
+
+export const stockTransfers = pgTable("stock_transfers", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  transferNumber: varchar("transfer_number", { length: 40 }).notNull(),
+  sourceWarehouseId: uuid("source_warehouse_id").notNull().references(() => warehouses.id, { onDelete: "restrict" }),
+  destinationWarehouseId: uuid("destination_warehouse_id").notNull().references(() => warehouses.id, { onDelete: "restrict" }),
+  reason: text("reason").notNull(),
+  status: varchar("status", { length: 20 }).notNull().default("completed"),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  transferNumberUq: uniqueIndex("stock_transfers_number_uq").on(t.transferNumber),
+  sourceCreatedIdx: index("stock_transfers_source_created_idx").on(t.sourceWarehouseId, t.createdAt),
+  destinationCreatedIdx: index("stock_transfers_destination_created_idx").on(t.destinationWarehouseId, t.createdAt),
+}));
+
+export const stockTransferItems = pgTable("stock_transfer_items", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  transferId: uuid("transfer_id").notNull().references(() => stockTransfers.id, { onDelete: "cascade" }),
+  productId: uuid("product_id").notNull().references(() => products.id, { onDelete: "restrict" }),
+  sourceBatchId: uuid("source_batch_id").notNull().references(() => batches.id, { onDelete: "restrict" }),
+  destinationBatchId: uuid("destination_batch_id").notNull().references(() => batches.id, { onDelete: "restrict" }),
+  batchNumber: varchar("batch_number", { length: 100 }).notNull(),
+  quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull(),
+  unitCost: numeric("unit_cost", { precision: 14, scale: 2 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  transferIdx: index("stock_transfer_items_transfer_idx").on(t.transferId),
+  sourceBatchIdx: index("stock_transfer_items_source_batch_idx").on(t.sourceBatchId),
+  destinationBatchIdx: index("stock_transfer_items_destination_batch_idx").on(t.destinationBatchId),
+}));
+
 
 export const cashierShifts = pgTable("cashier_shifts", {
   id: uuid("id").defaultRandom().primaryKey(),
