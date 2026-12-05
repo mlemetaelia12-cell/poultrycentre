@@ -1100,17 +1100,21 @@ export async function createExchangeAction(_previous: ActionState, formData: For
       const originalValueCents = Math.round((originalNetLine / Number(original.item.baseQuantity)) * parsed.data.quantity * 100);
       const replacementValueCents = Math.round(unitPrice * parsed.data.replacementQuantity * 100);
       const differenceCents = replacementValueCents - originalValueCents;
-      const available = await tx.select().from(batches).where(and(eq(batches.productId, replacement.id), gt(batches.quantityRemaining, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
-      const availableQuantity = available.reduce((sum, batch) => sum + Number(batch.quantityRemaining), 0);
+      const [mainStore] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+      if (!mainStore) throw new Error("Main Store is not configured.");
+      const available = await tx.select({ batch: batches, storeQuantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).where(and(eq(storeStock.storeId, mainStore.id), eq(batches.productId, replacement.id), gt(storeStock.quantity, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
+      const availableQuantity = available.reduce((sum, allocation) => sum + Number(allocation.storeQuantity), 0);
       if (availableQuantity + 0.000001 < parsed.data.replacementQuantity) throw new Error(`Insufficient unexpired stock for ${replacement.name}. Available: ${availableQuantity}.`);
       const [exchange] = await tx.insert(exchanges).values({ originalSaleId: original.sale.id, originalSaleItemId: original.item.id, originalBatchId: original.item.batchId, originalProductId: original.item.productId, replacementProductId: replacement.id, quantity: parsed.data.quantity.toFixed(3), replacementQuantity: parsed.data.replacementQuantity.toFixed(3), priceDifference: (differenceCents / 100).toFixed(2), reason: parsed.data.reason, approvedBy: actor.id, inspected: false }).returning({ id: exchanges.id });
       await tx.insert(quarantinedStock).values({ exchangeId: exchange.id, productId: original.item.productId, originalBatchId: original.item.batchId, quantity: parsed.data.quantity.toFixed(3), reason: parsed.data.reason });
       let remainingReplacement = parsed.data.replacementQuantity;
-      for (const batch of available) {
+      for (const allocation of available) {
         if (remainingReplacement <= 0.000001) break;
-        const take = Math.min(remainingReplacement, Number(batch.quantityRemaining));
+        const batch = allocation.batch;
+        const take = Math.min(remainingReplacement, Number(allocation.storeQuantity));
         await tx.update(batches).set({ quantityRemaining: (Number(batch.quantityRemaining) - take).toFixed(3) }).where(eq(batches.id, batch.id));
-        await tx.insert(stockMovements).values({ productId: replacement.id, batchId: batch.id, movementType: "exchange_out", quantity: (-take).toFixed(3), referenceType: "exchange", referenceId: exchange.id, actorId: actor.id, reason: `Replacement for exchange ${exchange.id}` });
+        await tx.update(storeStock).set({ quantity: (Number(allocation.storeQuantity) - take).toFixed(3), updatedAt: new Date() }).where(and(eq(storeStock.batchId, batch.id), eq(storeStock.storeId, mainStore.id)));
+        await tx.insert(stockMovements).values({ productId: replacement.id, batchId: batch.id, storeId: mainStore.id, movementType: "exchange_out", quantity: (-take).toFixed(3), referenceType: "exchange", referenceId: exchange.id, actorId: actor.id, reason: `Replacement for exchange ${exchange.id}` });
         remainingReplacement -= take;
       }
       if (differenceCents !== 0) await tx.insert(payments).values({ saleId: original.sale.id, customerId: original.sale.customerId, amount: (differenceCents / 100).toFixed(2), method: parsed.data.paymentMethod, paymentType: differenceCents > 0 ? "exchange_difference" : "refund", reference: `Exchange ${exchange.id}`, receivedBy: actor.id });
