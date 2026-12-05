@@ -10,6 +10,7 @@ import { t } from "@/i18n/messages";
 type Unit = { unitName: string; barcode: string | null; baseQuantity: string; retailPrice: string | null; wholesalePrice: string | null };
 type Product = { id: string; sku: string; barcode: string | null; name: string; baseUnit: string; retailPrice: string; wholesalePrice: string; minimumPrice: string; popularRank?: number; units: Unit[] };
 type Customer = { id: string; name: string; phone: string | null; creditLimit: string };
+type Shop = { id: string; name: string; isDefault: boolean };
 type CartLine = { productId: string; productName: string; unitName: string; quantity: number; unitPrice: number; baseQuantity: number };
 type Payment = { method: string; amount: string; reference: string };
 type InitialDraft = {
@@ -23,7 +24,7 @@ type InitialDraft = {
 
 const paymentOptions = [{ value: "cash", en: "Cash", sw: "Taslimu" }, { value: "mpesa", en: "M-Pesa", sw: "M-Pesa" }, { value: "mixx", en: "Mixx by Yas", sw: "Mixx by Yas" }, { value: "airtel_money", en: "Airtel Money", sw: "Airtel Money" }, { value: "halopesa", en: "HaloPesa", sw: "HaloPesa" }, { value: "bank_transfer", en: "Bank transfer", sw: "Benki" }];
 
-export function PosForm({ products, customers, locale = "en", initialDraft, businessToday, actorRole }: { products: Product[]; customers: Customer[]; locale?: Locale; initialDraft?: InitialDraft; businessToday: string; actorRole: "owner" | "manager" | "cashier" | "stock_attendant" }) {
+export function PosForm({ products, customers, shops, locale = "en", initialDraft, businessToday, actorRole }: { products: Product[]; customers: Customer[]; shops: Shop[]; locale?: Locale; initialDraft?: InitialDraft; businessToday: string; actorRole: "owner" | "manager" | "cashier" | "stock_attendant" }) {
   const [state, formAction, pending] = useActionState(createSaleAction, {} as ActionState);
   const [draftState, draftFormAction, draftPending] = useActionState(saveDraftOrderAction, {} as ActionState);
   const [approvalState, approvalFormAction, approvalPending] = useActionState(createDiscountApprovalRequestAction, {} as ActionState);
@@ -41,6 +42,7 @@ export function PosForm({ products, customers, locale = "en", initialDraft, busi
     setPayments([{ method: "cash", amount: "", reference: "" }]);
     setDiscount("0");
     setSaleDate(businessToday);
+    setWarehouseId(shops.find((shop) => shop.isDefault)?.id ?? shops[0]?.id ?? "");
     setDiscountApprovalId("");
     setDiscountApprovalStatus(null);
     setDiscountReason("");
@@ -80,6 +82,7 @@ export function PosForm({ products, customers, locale = "en", initialDraft, busi
   const [newCustomerPhone, setNewCustomerPhone] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [saleDate, setSaleDate] = useState(businessToday);
+  const [warehouseId, setWarehouseId] = useState(shops.find((shop) => shop.isDefault)?.id ?? shops[0]?.id ?? "");
   const [discount, setDiscount] = useState("0");
 const [discountReason, setDiscountReason] = useState("");
   const [discountApprovalId, setDiscountApprovalId] = useState("");
@@ -153,10 +156,21 @@ const [discountReason, setDiscountReason] = useState("");
     <input type="hidden" name="draftOrderId" value={draftOrderId} />
     <input type="hidden" name="items" value={JSON.stringify(cart.map(({ productId, quantity, unitName, unitPrice }) => ({ productId, quantity, unitName, unitPrice })))} />
     <input type="hidden" name="payments" value={JSON.stringify(payments.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: Number(p.amount), reference: p.reference })))} />
-    <input type="hidden" name="saleType" value={saleType} /><input type="hidden" name="customerId" value={customerId} /><input type="hidden" name="dueDate" value={dueDate} /><input type="hidden" name="saleDate" value={saleDate} /><input type="hidden" name="newCustomerName" value={newCustomerName} /><input type="hidden" name="newCustomerPhone" value={newCustomerPhone} /><input type="hidden" name="discountApprovalId" value={discountApprovalId} /><input type="hidden" name="discountReason" value={discountReason} /><input type="hidden" name="discount" value={discount} /><input type="hidden" name="notes" value={notes} />
-    <div className="card flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
-      <div><label htmlFor="pos-sale-date" className="field-label mb-0">{sw ? "Tarehe ya mauzo" : "Sale date"}</label><p className="text-[11px] text-slate-500">{sw ? "Tarehe ambayo mauzo yalifanyika." : "The business date when this sale took place."}</p></div>
-      <input id="pos-sale-date" type="date" className="field w-full sm:max-w-56" value={saleDate} max={businessToday} onChange={(event) => setSaleDate(event.target.value)} />
+    <input type="hidden" name="saleType" value={saleType} /><input type="hidden" name="customerId" value={customerId} /><input type="hidden" name="dueDate" value={dueDate} /><input type="hidden" name="saleDate" value={saleDate} /><input type="hidden" name="warehouseId" value={warehouseId} /><input type="hidden" name="newCustomerName" value={newCustomerName} /><input type="hidden" name="newCustomerPhone" value={newCustomerPhone} /><input type="hidden" name="discountApprovalId" value={discountApprovalId} /><input type="hidden" name="discountReason" value={discountReason} /><input type="hidden" name="discount" value={discount} /><input type="hidden" name="notes" value={notes} />
+    <div className="grid gap-3 sm:grid-cols-2">
+      <div className="card flex flex-col gap-2 p-3">
+        <label htmlFor="pos-sale-date" className="field-label mb-0">{sw ? "Tarehe ya mauzo" : "Sale date"}</label>
+        <input id="pos-sale-date" type="date" className="field" value={saleDate} max={businessToday} onChange={(event) => setSaleDate(event.target.value)} />
+        <p className="text-[11px] text-slate-500">{sw ? "Unaweza kuingiza mauzo ya siku iliyopita." : "You can record a sale from an earlier business day."}</p>
+      </div>
+      <div className="card flex flex-col gap-2 p-3">
+        <label htmlFor="pos-shop" className="field-label mb-0">{sw ? "Duka la kuuza *" : "Selling shop *"}</label>
+        <select id="pos-shop" className="field" value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)}>
+          <option value="">{sw ? "Chagua duka" : "Select shop"}</option>
+          {shops.map((shop) => <option key={shop.id} value={shop.id}>{shop.name}{shop.isDefault ? (sw ? " · Chaguo-msingi" : " · Default") : ""}</option>)}
+        </select>
+        <p className="text-[11px] text-slate-500">{sw ? "Mauzo yatapunguza stock ya duka hili tu." : "Only batches in this shop will be available for this sale."}</p>
+      </div>
     </div>
     <div className="grid gap-4 xl:grid-cols-[1.5fr_1fr]">
       <div className="space-y-4">
@@ -310,6 +324,7 @@ const [discountReason, setDiscountReason] = useState("");
     pending ||
     !idempotencyKey ||
     cart.length === 0 ||
+    !warehouseId ||
     total <= 0 ||
     paid > total + 0.001 ||
     (due > 0 && !customerId && !newCustomerName.trim()) ||
