@@ -3,7 +3,7 @@
 import "server-only";
 import argon2 from "argon2";
 import { randomUUID } from "node:crypto";
-import { and, asc, count, eq, gt, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -1010,6 +1010,7 @@ export async function decideDiscountApprovalAction(formData: FormData): Promise<
     .where(and(eq(discountApprovalRequests.id, requestId), eq(discountApprovalRequests.status, "pending")))
     .returning({ id: discountApprovalRequests.id, cashierId: discountApprovalRequests.cashierId, discount: discountApprovalRequests.discount });
   if (!request) return;
+  await db.update(notifications).set({ readAt: new Date() }).where(and(eq(notifications.recipientUserId, actor.id), eq(notifications.recordType, "discount_approval"), eq(notifications.recordId, request.id)));
   await db.insert(notifications).values({
     type: "discount", title: decision === "approved" ? "Discount approved" : "Discount declined",
     message: decision === "approved" ? `Your discount request for ${request.discount} was approved. Return to POS to complete the sale.` : `Your discount request for ${request.discount} was declined. Contact the owner if you need clarification.`,
@@ -1021,9 +1022,16 @@ export async function decideDiscountApprovalAction(formData: FormData): Promise<
 
 export async function getUnreadNotificationCountAction(): Promise<number> {
   const actor = await requireUser();
-  const rows = await getDb().select({ total: count() }).from(notifications)
-    .where(and(isNull(notifications.readAt), or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, actor.id))));
-  return rows[0]?.total ?? 0;
+  const db = getDb();
+  const [generalRows, pendingRows] = await Promise.all([
+    db.select({ total: count() }).from(notifications).where(and(
+      isNull(notifications.readAt),
+      or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, actor.id)),
+      or(isNull(notifications.recordType), ne(notifications.recordType, "discount_approval")),
+    )),
+    actor.role === "owner" ? db.select({ total: count() }).from(discountApprovalRequests).where(eq(discountApprovalRequests.status, "pending")) : Promise.resolve([{ total: 0 }]),
+  ]);
+  return (generalRows[0]?.total ?? 0) + (pendingRows[0]?.total ?? 0);
 }
 
 export async function markNotificationReadAction(formData: FormData) {
