@@ -30,6 +30,7 @@ export const users = pgTable("users", {
   passwordHash: text("password_hash").notNull(),
   displayName: varchar("display_name", { length: 120 }).notNull(),
   role: roleEnum("role").notNull(),
+  defaultStoreId: uuid("default_store_id"),
   language: varchar("language", { length: 2 }).notNull().default("en"),
   active: boolean("active").notNull().default(true),
   forcePasswordChange: boolean("force_password_change").notNull().default(false),
