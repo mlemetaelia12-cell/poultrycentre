@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Search, Bell } from "lucide-react";
-import { and, count, eq, isNull, ne, or } from "drizzle-orm";
+import { and, count, desc, eq, isNull, ne, or } from "drizzle-orm";
 import { getDb } from "@/db";
 import { notifications, discountApprovalRequests, users, stores } from "@/db/schema";
 import type { SessionUser } from "@/lib/types";
@@ -24,7 +24,7 @@ export async function AppShell({ user, children }: { user: SessionUser; children
     )),
     user.role === "owner" ? getDb().select({ id: discountApprovalRequests.id, cashier: users.displayName, subtotal: discountApprovalRequests.subtotal, discount: discountApprovalRequests.discount, reason: discountApprovalRequests.reason, orderSummary: discountApprovalRequests.orderSummary, createdAt: discountApprovalRequests.createdAt, storeName: stores.name })
       .from(discountApprovalRequests).innerJoin(users, eq(discountApprovalRequests.cashierId, users.id)).leftJoin(stores, eq(discountApprovalRequests.storeId, stores.id))
-      .where(eq(discountApprovalRequests.status, "pending")).orderBy(discountApprovalRequests.createdAt).limit(30) : Promise.resolve([]),
+      .where(eq(discountApprovalRequests.status, "pending")).orderBy(desc(discountApprovalRequests.createdAt)).limit(30) : Promise.resolve([]),
   ]);
   const unreadCount = (unreadRows[0]?.total ?? 0) + pendingDiscounts.length;
   return (
