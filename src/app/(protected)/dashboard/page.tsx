@@ -6,7 +6,7 @@ import {
 import { getDashboardData } from "@/lib/dashboard-data";
 import { getDb } from "@/db";
 import { discountApprovalRequests, users } from "@/db/schema";
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { DiscountApprovalPopup } from "@/components/discount-approval-popup";
 import { requireUser } from "@/lib/auth";
 import { money } from "@/lib/format";
