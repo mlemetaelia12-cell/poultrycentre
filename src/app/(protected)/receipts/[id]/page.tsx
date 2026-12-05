@@ -29,7 +29,7 @@ export default async function ReceiptDetailPage({ params }: { params: Promise<{ 
     <PageHeader title={`Receipt ${sale.receiptNumber}`} description="Print or save this internal receipt. For a customer exchange, obtain owner/manager approval and retain the original sale record." />
     <PrintReceipt locale={locale} receipt={{
       businessName: "POULTRY CENTRE", phone: settings[0]?.phone ?? null, address: settings[0]?.address ?? null,
-      receiptNumber: sale.receiptNumber, createdAt: sale.createdAt, cashier: record.cashier, customer: record.customer,
+      receiptNumber: sale.receiptNumber, saleDate: sale.saleDate, createdAt: sale.createdAt, cashier: record.cashier, customer: record.customer,
       saleType: sale.saleType, subtotal: sale.subtotal, discount: sale.discount, total: sale.total, amountPaid: sale.amountPaid,
       balanceDue: sale.balanceDue, notes: sale.notes,
       items: items.map(({ item, name, sku }) => ({ name, sku, unitName: item.unitName, quantity: item.quantity, unitPrice: item.unitPrice, lineTotal: item.lineTotal })),
