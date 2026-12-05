@@ -23,14 +23,14 @@ export default async function ProductsPage({ searchParams }: { searchParams?: Pr
     db.select({ product: products, category: categories.name }).from(products).leftJoin(categories, eq(products.categoryId, categories.id)).orderBy(desc(products.createdAt)).limit(200),
     db.select({ productId: unitConversions.productId, unitName: unitConversions.unitName, baseQuantity: unitConversions.baseQuantity }).from(unitConversions),
     db.select({ productId: batches.productId, quantity: sql<string>`COALESCE(SUM(${batches.quantityRemaining}), 0)`, nextExpiry: sql<string | null>`MIN(${batches.expiryDate})` }).from(batches).where(and(gte(batches.expiryDate, todayDateTz()), gt(batches.quantityRemaining, "0"))).groupBy(batches.productId),
-    db.select({ productId: batches.productId, storeName: stores.name, quantity: sql<string>`COALESCE(SUM(${storeStock.quantity}), 0)` }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).innerJoin(stores, eq(storeStock.storeId, stores.id)).where(gt(storeStock.quantity, "0")).groupBy(batches.productId, stores.id, stores.name),
+    db.select({ productId: batches.productId, storeName: stores.name, unit: products.baseUnit, quantity: sql<string>`COALESCE(SUM(${storeStock.quantity}), 0)` }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).innerJoin(stores, eq(storeStock.storeId, stores.id)).innerJoin(products, eq(products.id, batches.productId)).where(gt(storeStock.quantity, "0")).groupBy(batches.productId, stores.id, stores.name, products.baseUnit),
     db.select({ productId: batches.productId, batchNumber: batches.batchNumber, expiryDate: batches.expiryDate, quantity: batches.quantityRemaining }).from(batches).where(gt(batches.quantityRemaining, "0")).orderBy(batches.expiryDate).limit(2000),
   ]);
   const stockMap = new Map(stockRows.map((row) => [row.productId, { quantity: Number(row.quantity), nextExpiry: row.nextExpiry }]));
   const batchMap = new Map<string, Array<{ batchNumber: string; expiryDate: string; quantity: string }>>();
   for (const batch of batchRows) batchMap.set(batch.productId, [...(batchMap.get(batch.productId) ?? []), batch]);
   const storeBreakdownMap = new Map<string, string[]>();
-  for (const row of storeBalanceRows) storeBreakdownMap.set(row.productId, [...(storeBreakdownMap.get(row.productId) ?? []), `${row.storeName}: ${number(row.quantity, 3)}`]);
+  for (const row of storeBalanceRows) storeBreakdownMap.set(row.productId, [...(storeBreakdownMap.get(row.productId) ?? []), `${row.storeName}: ${number(row.quantity, 3)} ${row.unit}`]);
   const params = await searchParams;
   const lowStockOnly = params?.filter === "low-stock";
   const visibleProducts = lowStockOnly
