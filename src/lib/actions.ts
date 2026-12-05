@@ -264,6 +264,8 @@ export async function receivePurchaseAction(_previous: ActionState, formData: Fo
   let lines: z.infer<typeof purchaseLineSchema>;
   try { lines = parseJson(formData.get("items"), purchaseLineSchema); } catch (error) { return { error: error instanceof Error ? error.message : "Purchase items are invalid." }; }
   const supplierId = safeText(formData.get("supplierId"), 36);
+  const warehouseId = safeText(formData.get("warehouseId"), 36);
+  if (!uuidSchema.safeParse(warehouseId).success) return { error: "Choose a receiving warehouse." };
   const purchaseMethod = paymentMethods.find((method) => method === formData.get("paymentMethod"));
   if (!purchaseMethod) return { error: "Select how this supplier purchase was paid." };
   const paymentReference = safeText(formData.get("paymentReference"), 120);
@@ -273,7 +275,7 @@ export async function receivePurchaseAction(_previous: ActionState, formData: Fo
   const totalCents = lines.reduce((sum, item) => sum + toCents(item.quantity * item.unitCost), 0);
   const invoiceNumber = safeText(formData.get("invoiceNumber"), 100);
   const notes = safeText(formData.get("notes"), 1000);
-  const fingerprint = sha256(JSON.stringify({ actorId: actor.id, supplierId, invoiceNumber, notes, paymentMethod: purchaseMethod, paymentReference, lines }));
+  const fingerprint = sha256(JSON.stringify({ actorId: actor.id, supplierId, warehouseId, invoiceNumber, notes, paymentMethod: purchaseMethod, paymentReference, lines }));
   try {
     const operation = await db.transaction(async (tx) => {
       const [claim] = await tx.insert(operationRequests).values({ actorId: actor.id, scope: "purchase.receive", idempotencyKey, fingerprint }).onConflictDoNothing().returning({ id: operationRequests.id });
@@ -283,16 +285,18 @@ export async function receivePurchaseAction(_previous: ActionState, formData: Fo
         if (!prior.entityId) throw new Error("This purchase is already being processed. Check purchase history before retrying.");
         return { duplicate: true as const, entityId: prior.entityId };
       }
+      const [receivingWarehouse] = await tx.select().from(warehouses).where(and(eq(warehouses.id, warehouseId), eq(warehouses.active, true), eq(warehouses.locationType, "warehouse"))).for("update").limit(1);
+      if (!receivingWarehouse) throw new Error("Choose an active warehouse. Purchases must be received into a warehouse before moving them to a shop.");
       const reference = `PUR-${todayDateTz().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
-      const [purchase] = await tx.insert(purchases).values({ reference, supplierId: supplierId || null, invoiceNumber: invoiceNumber || null, subtotal: (totalCents / 100).toFixed(2), notes: notes || null, createdBy: actor.id }).returning({ id: purchases.id });
+      const [purchase] = await tx.insert(purchases).values({ reference, supplierId: supplierId || null, invoiceNumber: invoiceNumber || null, subtotal: (totalCents / 100).toFixed(2), notes: notes || null, warehouseId: receivingWarehouse.id, createdBy: actor.id }).returning({ id: purchases.id });
       await tx.insert(purchasePayments).values({ purchaseId: purchase.id, amount: (totalCents / 100).toFixed(2), method: purchaseMethod, reference: paymentReference || null, paidBy: actor.id });
       for (const line of lines) {
         const product = await tx.select({ id: products.id }).from(products).where(and(eq(products.id, line.productId), eq(products.active, true))).limit(1);
         if (!product.length) throw new Error("A selected product is no longer active.");
         const lineCents = toCents(line.quantity * line.unitCost);
-        const [batch] = await tx.insert(batches).values({ productId: line.productId, batchNumber: line.batchNumber, expiryDate: line.expiryDate, quantityReceived: line.quantity.toFixed(3), quantityRemaining: line.quantity.toFixed(3), unitCost: (toCents(line.unitCost) / 100).toFixed(2), purchaseId: purchase.id }).returning({ id: batches.id });
+        const [batch] = await tx.insert(batches).values({ productId: line.productId, warehouseId: receivingWarehouse.id, batchNumber: line.batchNumber, expiryDate: line.expiryDate, quantityReceived: line.quantity.toFixed(3), quantityRemaining: line.quantity.toFixed(3), unitCost: (toCents(line.unitCost) / 100).toFixed(2), purchaseId: purchase.id }).returning({ id: batches.id });
         await tx.insert(purchaseItems).values({ purchaseId: purchase.id, productId: line.productId, batchNumber: line.batchNumber, expiryDate: line.expiryDate, quantity: line.quantity.toFixed(3), unitCost: (toCents(line.unitCost) / 100).toFixed(2), lineTotal: (lineCents / 100).toFixed(2) });
-        await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "purchase", quantity: line.quantity.toFixed(3), referenceType: "purchase", referenceId: purchase.id, actorId: actor.id, reason: "Stock received" });
+        await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, warehouseId: receivingWarehouse.id, movementType: "purchase", quantity: line.quantity.toFixed(3), referenceType: "purchase", referenceId: purchase.id, actorId: actor.id, reason: "Stock received" });
       }
       await tx.insert(auditLogs).values({ actorId: actor.id, action: "purchase.receive", entityType: "purchase", entityId: purchase.id, details: { reference, lineCount: lines.length, total: (totalCents / 100).toFixed(2) } });
       await tx.update(operationRequests).set({ entityType: "purchase", entityId: purchase.id }).where(eq(operationRequests.id, claim.id));
