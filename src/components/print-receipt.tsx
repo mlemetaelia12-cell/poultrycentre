@@ -6,7 +6,7 @@ import { Printer } from "lucide-react";
 import { money, dateTime } from "@/lib/format";
 import type { Locale } from "@/i18n/messages";
 
-type Receipt = { businessName: string; phone: string | null; address: string | null; receiptNumber: string; createdAt: Date; cashier: string; customer: string | null; saleType: string; subtotal: string; discount: string; total: string; amountPaid: string; balanceDue: string; notes: string | null; items: Array<{ name: string; sku: string; unitName: string; quantity: string; unitPrice: string; lineTotal: string }>; payments: Array<{ method: string; amount: string; reference: string | null; paymentType: string }> };
+type Receipt = { businessName: string; phone: string | null; address: string | null; receiptNumber: string; saleDate: string; createdAt: Date; cashier: string; customer: string | null; saleType: string; subtotal: string; discount: string; total: string; amountPaid: string; balanceDue: string; notes: string | null; items: Array<{ name: string; sku: string; unitName: string; quantity: string; unitPrice: string; lineTotal: string }>; payments: Array<{ method: string; amount: string; reference: string | null; paymentType: string }> };
 
 export function PrintReceipt({ receipt, locale = "en" }: { receipt: Receipt; locale?: Locale }) {
   const [layout, setLayout] = useState<"thermal" | "a4">("thermal");
@@ -24,7 +24,7 @@ export function PrintReceipt({ receipt, locale = "en" }: { receipt: Receipt; loc
     </div>
     <div className={`print-area mx-auto bg-white text-slate-900 ${layout === "thermal" ? "max-w-[340px] p-5" : "max-w-[800px] p-8 sm:p-12"}`}>
       <div className="text-center">
-        <Image src="/poultry-farm-logo.jpeg" alt="Poultry Farm logo" width={240} height={240} priority className={`mx-auto mb-2 h-auto object-contain ${layout === "thermal" ? "w-[78px]" : "w-[125px]"}`} />
+        <Image src="/poultry-centre-logo.svg" alt="Poultry Centre livestock and poultry logo" width={240} height={240} priority className={`mx-auto mb-2 h-auto object-contain ${layout === "thermal" ? "w-[78px]" : "w-[125px]"}`} />
         <div className="text-xl font-black tracking-[.08em]">POULTRY CENTRE</div>
         {receipt.address && <p className="mt-1 text-xs">{receipt.address}</p>}
         {receipt.phone && <p className="text-xs">{sw ? "Simu" : "Tel"}: {receipt.phone}</p>}
@@ -32,7 +32,8 @@ export function PrintReceipt({ receipt, locale = "en" }: { receipt: Receipt; loc
       </div>
       <div className="my-4 space-y-1 text-xs">
         <div className="flex justify-between gap-3"><span>{sw ? "Risiti" : "Receipt"}</span><strong>{receipt.receiptNumber}</strong></div>
-        <div className="flex justify-between gap-3"><span>{sw ? "Tarehe" : "Date"}</span><span>{dateTime(receipt.createdAt)}</span></div>
+        <div className="flex justify-between gap-3"><span>{sw ? "Tarehe ya mauzo" : "Sale date"}</span><span>{receipt.saleDate}</span></div>
+        <div className="flex justify-between gap-3"><span>{sw ? "Muda wa kuingiza" : "Recorded at"}</span><span>{dateTime(receipt.createdAt)}</span></div>
         <div className="flex justify-between gap-3"><span>{sw ? "Aliyehudumia" : "Served by"}</span><span>{receipt.cashier}</span></div>
         <div className="flex justify-between gap-3"><span>{sw ? "Mteja" : "Customer"}</span><span>{receipt.customer ?? (sw ? "Mteja wa kawaida" : "Walk-in")}</span></div>
         <div className="flex justify-between gap-3"><span>{sw ? "Aina ya mauzo" : "Sale type"}</span><span className="capitalize">{receipt.saleType}</span></div>
