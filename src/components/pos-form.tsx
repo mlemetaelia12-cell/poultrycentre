@@ -93,8 +93,7 @@ export function PosForm({ products, customers, stores, locale = "en", role, init
   const [saleDate, setSaleDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Dar_es_Salaam" }));
   const [discount, setDiscount] = useState("0");
   const [discountReason, setDiscountReason] = useState("");
-const [storeId, setStoreId] = useState(stores.find((store) => store.storeType === "main")?.id ?? stores[0]?.id ?? "");
-  const [discountReason, setDiscountReason] = useState("");
+  const [storeId, setStoreId] = useState(stores.find((store) => store.storeType === "main")?.id ?? stores[0]?.id ?? "");
   const [payments, setPayments] = useState<Payment[]>([{ method: "cash", amount: "", reference: "" }]);
   const [notes, setNotes] = useState("");
   useEffect(() => {
