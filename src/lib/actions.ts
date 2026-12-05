@@ -222,7 +222,7 @@ export async function receivePurchaseAction(_previous: ActionState, formData: Fo
         if (!mainStore) throw new Error("Main Store is not configured. Run the store migration before receiving stock.");
         await tx.insert(storeStock).values({ storeId: mainStore.id, batchId: batch.id, quantity: line.quantity.toFixed(3) });
         await tx.insert(purchaseItems).values({ purchaseId: purchase.id, productId: line.productId, batchNumber: line.batchNumber, expiryDate: line.expiryDate, quantity: line.quantity.toFixed(3), unitCost: (toCents(line.unitCost) / 100).toFixed(2), lineTotal: (lineCents / 100).toFixed(2) });
-        await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "purchase", quantity: line.quantity.toFixed(3), referenceType: "purchase", referenceId: purchase.id, actorId: actor.id, reason: "Stock received" });
+        await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "purchase", quantity: line.quantity.toFixed(3), storeId: mainStore.id, referenceType: "purchase", referenceId: purchase.id, actorId: actor.id, reason: "Stock received" });
       }
       await tx.insert(auditLogs).values({ actorId: actor.id, action: "purchase.receive", entityType: "purchase", entityId: purchase.id, details: { reference, lineCount: lines.length, total: (totalCents / 100).toFixed(2) } });
       await tx.update(operationRequests).set({ entityType: "purchase", entityId: purchase.id }).where(eq(operationRequests.id, claim.id));
