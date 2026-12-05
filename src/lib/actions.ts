@@ -988,6 +988,13 @@ export async function decideDiscountApprovalAction(formData: FormData): Promise<
   revalidatePath("/dashboard"); revalidatePath("/notifications");
 }
 
+export async function getUnreadNotificationCountAction(): Promise<number> {
+  const actor = await requireUser();
+  const rows = await getDb().select({ total: count() }).from(notifications)
+    .where(and(isNull(notifications.readAt), or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, actor.id))));
+  return rows[0]?.total ?? 0;
+}
+
 export async function markNotificationReadAction(formData: FormData) {
   const actor = await requirePermission("notifications:write", true);
   const id = safeText(formData.get("id"), 36);
