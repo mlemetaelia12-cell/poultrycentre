@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS discount_approval_requests (
   subtotal numeric(14,2) NOT NULL,
   discount numeric(14,2) NOT NULL,
   reason text NOT NULL,
+  fingerprint varchar(64) NOT NULL,
   order_summary jsonb NOT NULL,
   sale_payload jsonb NOT NULL,
   decision_note text,
