@@ -1067,7 +1067,7 @@ export async function adjustStockAction(_previous: ActionState, formData: FormDa
       if (next < -0.000001) throw new Error("Adjustment cannot make stock negative.");
       await tx.update(batches).set({ quantityRemaining: Math.max(0, next).toFixed(3) }).where(eq(batches.id, batch.id));
       const movement = parsed.data.direction === "in" ? "adjustment_in" : parsed.data.reasonType === "damage" ? "damage" : parsed.data.reasonType === "expiry" ? "expiry" : parsed.data.reasonType === "loss" ? "loss" : "adjustment_out";
-      await tx.insert(stockMovements).values({ productId: batch.productId, batchId: batch.id, movementType: movement, quantity: (parsed.data.direction === "in" ? parsed.data.quantity : -parsed.data.quantity).toFixed(3), reason: parsed.data.reason, actorId: actor.id });
+      await tx.insert(stockMovements).values({ productId: batch.productId, batchId: batch.id, warehouseId: batch.warehouseId, movementType: movement, quantity: (parsed.data.direction === "in" ? parsed.data.quantity : -parsed.data.quantity).toFixed(3), reason: parsed.data.reason, actorId: actor.id });
       await tx.insert(auditLogs).values({ actorId: actor.id, action: "inventory.adjust", entityType: "batch", entityId: batch.id, details: { direction: parsed.data.direction, reasonType: parsed.data.reasonType, quantity: parsed.data.quantity, reason: parsed.data.reason } });
       await tx.insert(notifications).values({ type: "stock_adjustment", title: "Stock adjustment recorded", message: `${parsed.data.quantity} units adjusted: ${parsed.data.reason}`, recordType: "batch", recordId: batch.id });
     });
