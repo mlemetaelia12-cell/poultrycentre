@@ -920,10 +920,17 @@ export async function requestDiscountApprovalAction(_previous: { error?: string;
   const saleDate = safeText(formData.get("saleDate"), 10) || todayDateTz();
   const saleType = formData.get("saleType") === "wholesale" ? "wholesale" : "retail";
   const notes = safeText(formData.get("notes"), 1000);
+  const requestedStoreId = safeText(formData.get("storeId"), 36);
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
-  const payload = { actorId: actor.id, lines, paymentLines, customerId, saleDate, newCustomerName, newCustomerPhone, newCustomerCreditLimit, draftOrderId, dueDate, saleType, discount, notes };
-  const fingerprint = sha256(JSON.stringify(payload));
+  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Select a valid selling store." };
   const db = getDb();
+  const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+  const storeId = requestedStoreId || defaultStore?.id || "";
+  if (!uuidSchema.safeParse(storeId).success) return { error: "Main Store is not configured." };
+  const [activeStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, storeId), eq(stores.active, true))).limit(1);
+  if (!activeStore) return { error: "The selected selling store is unavailable." };
+  const payload = { actorId: actor.id, lines, paymentLines, customerId, saleDate, newCustomerName, newCustomerPhone, newCustomerCreditLimit, draftOrderId, dueDate, saleType, discount, notes, storeId };
+  const fingerprint = sha256(JSON.stringify(payload));
   const [owner] = await db.select({ id: users.id }).from(users).where(and(eq(users.role, "owner"), eq(users.active, true))).limit(1);
   if (!owner) return { error: "No active owner account is configured to approve discounts." };
   const [pendingRequest] = await db.select({ id: discountApprovalRequests.id }).from(discountApprovalRequests)
@@ -934,7 +941,7 @@ export async function requestDiscountApprovalAction(_previous: { error?: string;
   if (productRows.length !== new Set(lines.map((line) => line.productId)).size) return { error: "One or more products are no longer available." };
   try {
     const [request] = await db.insert(discountApprovalRequests).values({
-      cashierId: actor.id, subtotal: (subtotalCents / 100).toFixed(2), discount: discount.toFixed(2),
+      cashierId: actor.id, storeId, subtotal: (subtotalCents / 100).toFixed(2), discount: discount.toFixed(2),
       reason, fingerprint, orderSummary: lines.map((line) => ({ productName: productNames.get(line.productId) ?? "Unknown product", quantity: line.quantity, unitName: line.unitName, unitPrice: line.unitPrice })),
       salePayload: payload,
     }).returning({ id: discountApprovalRequests.id });
