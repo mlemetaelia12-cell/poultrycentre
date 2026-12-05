@@ -283,7 +283,7 @@ export async function createDiscountApprovalRequestAction(_previous: ActionState
   const notes = safeText(formData.get("notes"), 1000);
   if (discount <= 0) return { error: "Enter a discount amount before requesting approval." };
   if (discountReason.length < 5) return { error: "Explain why the customer is requesting this discount." };
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(saleDate) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) return { error: "Choose a valid sale date." };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(saleDate) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) return { error: "Choose a valid sale date." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
   const values = { lines, paymentLines, customerId, newCustomerName, newCustomerPhone, draftOrderId, dueDate, saleDate, saleType, discount, notes, discountReason };
   const fingerprint = buildDiscountFingerprint(actor.id, values);
@@ -570,7 +570,7 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
   const saleDate = safeText(formData.get("saleDate"), 10);
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(saleDate) || Number.isNaN(Date.parse(`${saleDate}T00:00:00Z`)) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(saleDate) || Number.isNaN(Date.parse(`${saleDate}T00:00:00Z`)) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) {
     return { error: "Choose a valid sale date that is today or earlier." };
   }
   const dueDate = safeText(formData.get("dueDate"), 10);
