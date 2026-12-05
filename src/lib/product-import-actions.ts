@@ -6,7 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { auditLogs, batches, categories, operationRequests, products, stockMovements } from "@/db/schema";
+import { auditLogs, batches, categories, operationRequests, products, stockMovements, warehouses } from "@/db/schema";
 import { requirePermission, requestMeta, sha256 } from "@/lib/auth";
 import { todayDateTz } from "@/lib/format";
 
@@ -75,6 +75,12 @@ export async function importProductsAction(_previous: ImportActionState, formDat
       }
       let openingStockCount = 0;
       let firstProductId = "";
+      const [openingWarehouse] = await tx.select({ id: warehouses.id }).from(warehouses)
+        .where(and(eq(warehouses.locationType, "warehouse"), eq(warehouses.isDefault, true), eq(warehouses.active, true)))
+        .limit(1);
+      if (rows.some((row) => row.openingStock > 0) && !openingWarehouse) {
+        throw new Error("Create an active default warehouse before importing opening stock.");
+      }
       for (const row of rows) {
         const [created] = await tx.insert(products).values({
           sku: row.sku.trim(), barcode: row.barcode.trim() || null, name: row.name.trim(),
@@ -86,12 +92,12 @@ export async function importProductsAction(_previous: ImportActionState, formDat
         if (!firstProductId) firstProductId = productId;
         if (row.openingStock > 0) {
           const [batch] = await tx.insert(batches).values({
-            productId, batchNumber: row.batchNumber.trim(), expiryDate: row.expiryDate,
+            productId, warehouseId: openingWarehouse!.id, batchNumber: row.batchNumber.trim(), expiryDate: row.expiryDate,
             quantityReceived: row.openingStock.toFixed(3), quantityRemaining: row.openingStock.toFixed(3),
             unitCost: row.buyingPrice.toFixed(2), purchaseId: null,
           }).returning({ id: batches.id });
           await tx.insert(stockMovements).values({
-            productId, batchId: batch.id, movementType: "adjustment_in", quantity: row.openingStock.toFixed(3),
+            productId, batchId: batch.id, warehouseId: openingWarehouse!.id, movementType: "adjustment_in", quantity: row.openingStock.toFixed(3),
             referenceType: "product_import", referenceId: productId, reason: "Opening stock imported from spreadsheet", actorId: actor.id,
           });
           openingStockCount++;
