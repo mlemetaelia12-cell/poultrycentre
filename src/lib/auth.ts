@@ -64,7 +64,9 @@ export async function requireFullAccess(): Promise<SessionUser> {
   const user = await requireUser();
   if (user.forcePasswordChange) redirect("/change-password");
   const meta = await requestMeta();
-  if (user.accessMode !== "full" || isMobileUserAgent(meta.userAgent)) throw new Error("This mobile owner session is read-only. Use an approved desktop or laptop session to make changes.");
+  if (user.accessMode !== "full" || (isMobileUserAgent(meta.userAgent) && user.role !== "owner")) {
+    throw new Error("This mobile workspace is restricted to the owner account.");
+  }
   return user;
 }
 
@@ -78,7 +80,7 @@ export async function requirePermission(permission: Permission, write = false): 
 export async function enforcePageAccess(pathname: string): Promise<SessionUser> {
   const user = await requireUser();
   if (user.forcePasswordChange && pathname !== "/change-password") redirect("/change-password");
-  if (user.accessMode === "dashboard" && pathname !== "/dashboard") redirect("/dashboard");
+  if ((user.accessMode === "dashboard" || (isMobileUserAgent(meta.userAgent) && user.role !== "owner")) && pathname !== "/dashboard") redirect("/dashboard");
   const { canAccessPath } = await import("./permissions");
   if (!canAccessPath(user.role, pathname)) redirect("/dashboard");
   return user;
