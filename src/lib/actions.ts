@@ -459,7 +459,10 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
   const notes = safeText(formData.get("notes"), 1000);
   const db = getDb();
   const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
-  const sellingStoreId = requestedStoreId || defaultStore?.id || "";
+  const chosenWorkspaceId = (await cookies()).get("pc_active_store")?.value;
+  const sellingStoreId = (actor.role === "owner" || actor.role === "manager") && chosenWorkspaceId
+    ? chosenWorkspaceId
+    : requestedStoreId || actor.defaultStoreId || defaultStore?.id || "";
   if (!uuidSchema.safeParse(sellingStoreId).success) return { error: "Main Store is not configured. Apply the store migration first." };
   if (actor.role === "cashier" && sellingStoreId !== (actor.defaultStoreId ?? defaultStore?.id)) return { error: "You can only sell from your assigned store." };
   const [sellingStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, sellingStoreId), eq(stores.active, true))).limit(1);
