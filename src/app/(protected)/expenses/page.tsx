@@ -28,7 +28,11 @@ export default async function ExpensesPage({ searchParams }: { searchParams?: Pr
   const fromDate = new Date(`${from}T00:00:00+03:00`);
   const toExclusive = new Date(`${to}T00:00:00+03:00`);
   toExclusive.setUTCDate(toExclusive.getUTCDate() + 1);
-  const storeFilter = activeStore ? or(eq(expenses.storeId, activeStore.id), isNull(expenses.storeId)) : undefined;
+  const storeFilter = activeStore
+    ? actor.role === "owner" || actor.role === "manager"
+      ? or(eq(expenses.storeId, activeStore.id), isNull(expenses.storeId))
+      : eq(expenses.storeId, activeStore.id)
+    : undefined;
   const periodRows = await db.select({ expense: expenses, staff: users.displayName })
     .from(expenses).innerJoin(users, eq(expenses.createdBy, users.id))
     .where(and(gte(expenses.spentAt, fromDate), lt(expenses.spentAt, toExclusive), storeFilter))
