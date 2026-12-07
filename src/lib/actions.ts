@@ -783,9 +783,19 @@ export async function createExpenseAction(_previous: ActionState, formData: Form
     category: formData.get("category"), description: formData.get("description"), amount: formData.get("amount"), method: formData.get("method"), reference: safeText(formData.get("reference"), 120),
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check expense details." };
+  const requestedStoreId = safeText(formData.get("storeId"), 36);
+  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Choose a valid store for this expense." };
   const db = getDb();
+  const [mainStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.storeType, "main"), eq(stores.active, true))).limit(1);
+  const storeId = requestedStoreId || actor.defaultStoreId || mainStore?.id || "";
+  if (!uuidSchema.safeParse(storeId).success) return { error: "No active store is configured for this expense." };
+  const [activeStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, storeId), eq(stores.active, true))).limit(1);
+  if (!activeStore) return { error: "The selected store is inactive or unavailable." };
+  if (actor.role === "cashier" || actor.role === "stock_attendant") {
+    if (actor.defaultStoreId && storeId !== actor.defaultStoreId) return { error: "You can only record expenses for your assigned store." };
+  }
   const meta = await requestMeta();
-  const fingerprint = sha256(JSON.stringify({ actorId: actor.id, ...parsed.data }));
+  const fingerprint = sha256(JSON.stringify({ actorId: actor.id, storeId, ...parsed.data }));
   try {
     const operation = await db.transaction(async (tx) => {
       const [claim] = await tx.insert(operationRequests).values({ actorId: actor.id, scope: "expense.create", idempotencyKey, fingerprint }).onConflictDoNothing().returning({ id: operationRequests.id });
@@ -795,8 +805,8 @@ export async function createExpenseAction(_previous: ActionState, formData: Form
         if (!prior.entityId) throw new Error("This expense is already being processed. Check expense history before retrying.");
         return { duplicate: true as const, entityId: prior.entityId };
       }
-      const [row] = await tx.insert(expenses).values({ ...parsed.data, amount: (toCents(parsed.data.amount) / 100).toFixed(2), reference: parsed.data.reference || null, createdBy: actor.id }).returning({ id: expenses.id });
-      await tx.insert(auditLogs).values({ actorId: actor.id, action: "expense.create", entityType: "expense", entityId: row.id, details: { amount: parsed.data.amount, category: parsed.data.category }, ipHash: sha256(meta.ip) });
+      const [row] = await tx.insert(expenses).values({ ...parsed.data, storeId, amount: (toCents(parsed.data.amount) / 100).toFixed(2), reference: parsed.data.reference || null, createdBy: actor.id }).returning({ id: expenses.id });
+      await tx.insert(auditLogs).values({ actorId: actor.id, action: "expense.create", entityType: "expense", entityId: row.id, details: { amount: parsed.data.amount, category: parsed.data.category, storeId }, ipHash: sha256(meta.ip) });
       await tx.update(operationRequests).set({ entityType: "expense", entityId: row.id }).where(eq(operationRequests.id, claim.id));
       return { duplicate: false as const, entityId: row.id };
     });
