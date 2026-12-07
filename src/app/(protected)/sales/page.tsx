@@ -1,13 +1,14 @@
-﻿import { and, desc, eq, gte, sql } from "drizzle-orm";
+﻿import { and, desc, eq, gte, gt, inArray, sql } from "drizzle-orm";
 import Link from "next/link";
 import { getDb } from "@/db";
-import { customers, products, sales, saleItems, unitConversions, draftOrders, draftOrderItems, stores } from "@/db/schema";
+import { batches, customers, products, sales, saleItems, unitConversions, draftOrders, draftOrderItems, stores, storeStock } from "@/db/schema";
 import { PageHeader } from "@/components/page-header";
 import { PosForm } from "@/components/pos-form";
 import { dateTime, money } from "@/lib/format";
 import { requireUser } from "@/lib/auth";
 import { getLocale } from "@/i18n/server";
 import { getStoreWorkspace } from "@/lib/store-workspace";
+import { todayDateTz } from "@/lib/format";
 
 export default async function SalesPage({ searchParams }: { searchParams: Promise<{ draftId?: string }> }) {
   const db = getDb();
@@ -15,12 +16,16 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
   const locale = await getLocale();
   const { activeStore } = await getStoreWorkspace(actor);
   const popularSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const availableRows = activeStore ? await db.selectDistinct({ productId: batches.productId }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id))
+    .where(and(eq(storeStock.storeId, activeStore.id), gt(storeStock.quantity, "0"), gte(batches.expiryDate, todayDateTz()))) : [];
+  const availableProductIds = availableRows.map((row) => row.productId);
+  const productCondition = activeStore ? and(eq(products.active, true), inArray(products.id, availableProductIds)) : eq(products.active, false);
   const [productRows, conversionRows, customerRows, saleRows, popularRows, storeRows] = await Promise.all([
-    db.select().from(products).where(eq(products.active, true)).orderBy(products.name),
+    db.select().from(products).where(productCondition).orderBy(products.name),
     db.select().from(unitConversions),
     db.select({ id: customers.id, name: customers.name, phone: customers.phone, creditLimit: customers.creditLimit }).from(customers).where(eq(customers.active, true)).orderBy(customers.name),
-    db.select({ sale: sales, customer: customers.name }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id)).where(actor.role === "cashier" ? eq(sales.createdBy, actor.id) : undefined).orderBy(desc(sales.createdAt)).limit(5),
-    db.select({ productId: saleItems.productId, units: sql<string>`SUM(${saleItems.baseQuantity})` }).from(saleItems).innerJoin(sales, eq(sales.id, saleItems.saleId)).where(and(gte(sales.createdAt, popularSince), sql`${sales.status} <> 'void'`)).groupBy(saleItems.productId).orderBy(desc(sql`SUM(${saleItems.baseQuantity})`)).limit(6),
+    db.select({ sale: sales, customer: customers.name }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id)).where(and(activeStore ? eq(sales.storeId, activeStore.id) : eq(sales.storeId, ""), actor.role === "cashier" ? eq(sales.createdBy, actor.id) : undefined)).orderBy(desc(sales.createdAt)).limit(5),
+    db.select({ productId: saleItems.productId, units: sql<string>`SUM(${saleItems.baseQuantity})` }).from(saleItems).innerJoin(sales, eq(sales.id, saleItems.saleId)).where(and(gte(sales.createdAt, popularSince), activeStore ? eq(sales.storeId, activeStore.id) : eq(sales.storeId, ""), sql`${sales.status} <> 'void'`)).groupBy(saleItems.productId).orderBy(desc(sql`SUM(${saleItems.baseQuantity})`)).limit(6),
     db.select({ id: stores.id, name: stores.name, storeType: stores.storeType }).from(stores).where(eq(stores.active, true)).orderBy(stores.storeType, stores.name),
   ]);
   const { draftId } = await searchParams;
