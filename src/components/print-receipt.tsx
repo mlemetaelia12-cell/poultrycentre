@@ -24,7 +24,7 @@ export function PrintReceipt({ receipt, locale = "en" }: { receipt: Receipt; loc
     </div>
     <div className={`print-area mx-auto bg-white text-slate-900 ${layout === "thermal" ? "max-w-[340px] p-5" : "max-w-[800px] p-8 sm:p-12"}`}>
       <div className="text-center">
-        <Image src="/poultry-farm-logo.jpeg" alt="Poultry Farm logo" width={240} height={240} priority className={`mx-auto mb-2 h-auto object-contain ${layout === "thermal" ? "w-[78px]" : "w-[125px]"}`} />
+        <Image src="/poultry-centre-logo.webp" alt="Poultry Farm logo" width={240} height={240} priority className={`mx-auto mb-2 h-auto object-contain scale-110 ${layout === "thermal" ? "w-[84px]" : "w-[132px]"}`} />
         <div className="text-xl font-black tracking-[.08em]">POULTRY CENTRE</div>
         {receipt.address && <p className="mt-1 text-xs">{receipt.address}</p>}
         {receipt.phone && <p className="text-xs">{sw ? "Simu" : "Tel"}: {receipt.phone}</p>}
