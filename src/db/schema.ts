@@ -240,6 +240,7 @@ export const paymentAllocations = pgTable("payment_allocations", {
 
 export const expenses = pgTable("expenses", {
   id: uuid("id").defaultRandom().primaryKey(),
+  storeId: uuid("store_id"),
   category: varchar("category", { length: 40 }).notNull(),
   description: text("description").notNull(),
   amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
