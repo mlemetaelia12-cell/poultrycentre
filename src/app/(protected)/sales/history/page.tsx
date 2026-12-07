@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/page-header";
 import { requirePermission } from "@/lib/auth";
 import { dateTime, money, todayDateTz } from "@/lib/format";
 import { getLocale, t } from "@/i18n/server";
+import { getStoreWorkspace } from "@/lib/store-workspace";
 
 const PAGE_SIZE = 25;
 const isDate = (value: string | undefined): value is string => Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime()) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value);
@@ -14,6 +15,7 @@ const isDate = (value: string | undefined): value is string => Boolean(value && 
 export default async function SalesHistoryPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string; q?: string; page?: string }> }) {
   const actor = await requirePermission("sales:read");
   const locale = await getLocale();
+  const { activeStore } = await getStoreWorkspace(actor);
   const params = await searchParams;
   const today = todayDateTz();
   const from = isDate(params.from) ? params.from : params.from === "" ? "" : today;
@@ -28,6 +30,7 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
   const filters: SQL[] = [];
   if (from) filters.push(gte(sales.saleDate, from));
   if (to) { const exclusiveTo = new Date(`${to}T00:00:00Z`); exclusiveTo.setUTCDate(exclusiveTo.getUTCDate() + 1); filters.push(lt(sales.saleDate, exclusiveTo.toISOString().slice(0, 10))); }
+  filters.push(eq(sales.storeId, activeStore?.id ?? ""));
   if (actor.role === "cashier") filters.push(eq(sales.createdBy, actor.id));
   if (query) filters.push(or(
     ilike(sales.receiptNumber, `%${query}%`),
@@ -61,7 +64,7 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
   };
 
   return <>
-    <PageHeader title={t(locale, "salesHistory")} description={t(locale, "reviewSales")} action={<div className="flex flex-wrap gap-2">{(actor.role === "owner" || actor.role === "manager") && <Link href="/daily-report" className="rounded-xl bg-forest-700 px-4 py-2.5 text-xs font-semibold text-white">{t(locale, "printDailyReport")}</Link>}<Link href="/sales" className="rounded-xl border border-forest-200 bg-white px-4 py-2.5 text-xs font-semibold text-forest-700 hover:bg-forest-50">{t(locale, "backToPos")}</Link></div>} />
+    <PageHeader title={t(locale, "salesHistory")} description={`${activeStore?.name ?? "Store"} · ${t(locale, "reviewSales")}`} action={<div className="flex flex-wrap gap-2">{(actor.role === "owner" || actor.role === "manager") && <Link href="/daily-report" className="rounded-xl bg-forest-700 px-4 py-2.5 text-xs font-semibold text-white">{t(locale, "printDailyReport")}</Link>}<Link href="/sales" className="rounded-xl border border-forest-200 bg-white px-4 py-2.5 text-xs font-semibold text-forest-700 hover:bg-forest-50">{t(locale, "backToPos")}</Link></div>} />
     
 <form method="get" className="card mb-5 grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_2fr_auto] xl:items-end">
   <div>
