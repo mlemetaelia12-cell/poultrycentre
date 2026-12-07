@@ -7,11 +7,13 @@ import { PosForm } from "@/components/pos-form";
 import { dateTime, money } from "@/lib/format";
 import { requireUser } from "@/lib/auth";
 import { getLocale } from "@/i18n/server";
+import { getStoreWorkspace } from "@/lib/store-workspace";
 
 export default async function SalesPage({ searchParams }: { searchParams: Promise<{ draftId?: string }> }) {
   const db = getDb();
   const actor = await requireUser();
   const locale = await getLocale();
+  const { activeStore } = await getStoreWorkspace(actor);
   const popularSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const [productRows, conversionRows, customerRows, saleRows, popularRows, storeRows] = await Promise.all([
     db.select().from(products).where(eq(products.active, true)).orderBy(products.name),
@@ -62,8 +64,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     wholesalePrice: product.wholesalePrice, minimumPrice: product.minimumPrice,
     units: conversionRows.filter((row) => row.productId === product.id).map((row) => ({ unitName: row.unitName, barcode: row.barcode, baseQuantity: row.baseQuantity, retailPrice: row.retailPrice, wholesalePrice: row.wholesalePrice })),
   }));
-  const cashierStoreId = actor.defaultStoreId ?? storeRows.find((store) => store.storeType === "main")?.id;
-  const allowedStores = actor.role === "cashier" ? storeRows.filter((store) => store.id === cashierStoreId) : storeRows;
+  const allowedStores = activeStore ? storeRows.filter((store) => store.id === activeStore.id) : [];
   const sw = locale === "sw";
   return <>
     <PageHeader title={sw ? "Uza bidhaa" : "Sell products"} description={sw ? "Ongeza bidhaa zote za mteja, weka punguzo na kamilisha malipo." : "Add every item in the customer's order, apply an approved discount and complete payment."} action={<div className="flex flex-wrap gap-2"><Link href="/sales/drafts" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800">{sw ? "Oda zilizohifadhiwa" : "Draft Orders"}</Link><Link href="/sales/history" className="rounded-xl border border-forest-200 bg-white px-4 py-2.5 text-xs font-semibold text-forest-700">{sw ? "Historia ya mauzo" : "Sales history"}</Link>{(actor.role === "owner" || actor.role === "manager") && <Link href="/daily-report" className="rounded-xl bg-forest-700 px-4 py-2.5 text-xs font-semibold text-white">{sw ? "Ripoti ya siku PDF" : "Daily PDF report"}</Link>}</div>} />
