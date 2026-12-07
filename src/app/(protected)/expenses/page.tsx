@@ -29,7 +29,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams?: Pr
   const toExclusive = new Date(`${to}T00:00:00+03:00`);
   toExclusive.setUTCDate(toExclusive.getUTCDate() + 1);
   const storeFilter = activeStore
-    ? actor.role === "owner" || actor.role === "manager"
+    ? activeStore.storeType === "main" && (actor.role === "owner" || actor.role === "manager")
       ? or(eq(expenses.storeId, activeStore.id), isNull(expenses.storeId))
       : eq(expenses.storeId, activeStore.id)
     : undefined;
@@ -81,7 +81,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams?: Pr
       <ExpenseReportTools message={shareMessage} locale={locale} />
     </div>
 
-    <section className="card mb-5 p-4 sm:p-5">
+    <section className="card no-print mb-5 p-4 sm:p-5">
       <div className="mb-4 flex items-center gap-2"><Wallet size={18} className="text-forest-700" /><div><h2 className="section-title">{sw ? "Rekodi matumizi" : "Record an expense"}</h2><p className="section-subtitle">{sw ? "Matumizi yatahusishwa na workspace uliyochagua." : "This expense will be recorded against the selected store workspace."}</p></div></div>
       <ActionForm action={createExpenseAction} idempotency submitLabel={sw ? "Hifadhi matumizi" : "Save expense"} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <input type="hidden" name="storeId" value={activeStore?.id ?? ""} />
