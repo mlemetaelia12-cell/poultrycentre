@@ -888,43 +888,59 @@ export async function createShopStoreAction(formData: FormData): Promise<void> {
   revalidatePath("/stores");
 }
 
-export async function transferStockAction(formData: FormData): Promise<void> {
+export async function transferStockAction(_previous: ActionState, formData: FormData): Promise<ActionState> {
   const actor = await requirePermission("inventory:write", true);
   const fromStoreId = safeText(formData.get("fromStoreId"), 36);
   const toStoreId = safeText(formData.get("toStoreId"), 36);
   const batchId = safeText(formData.get("batchId"), 36);
   const quantity = safeNumber(formData.get("quantity"), 0);
   const reason = safeText(formData.get("reason"), 500);
-  if (![fromStoreId, toStoreId, batchId].every((id) => uuidSchema.safeParse(id).success) || fromStoreId === toStoreId) throw new Error("Choose two different valid stores and a stock batch.");
-  if (actor.role === "stock_attendant" && actor.defaultStoreId && fromStoreId !== actor.defaultStoreId) throw new Error("You can only transfer stock out of your assigned store.");
-  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 100000000) throw new Error("Enter a valid transfer quantity.");
+  if (![fromStoreId, toStoreId, batchId].every((id) => uuidSchema.safeParse(id).success) || fromStoreId === toStoreId) {
+    return { error: "Choose two different valid stores and a stock batch." };
+  }
+  if (actor.role === "stock_attendant" && actor.defaultStoreId && fromStoreId !== actor.defaultStoreId) {
+    return { error: "You can only transfer stock out of your assigned store." };
+  }
+  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 100000000) {
+    return { error: "Enter a valid transfer quantity." };
+  }
   const db = getDb();
-  await db.transaction(async (tx) => {
-    const [source] = await tx.select().from(stores).where(and(eq(stores.id, fromStoreId), eq(stores.active, true))).limit(1);
-    const [destination] = await tx.select().from(stores).where(and(eq(stores.id, toStoreId), eq(stores.active, true))).limit(1);
-    if (!source || !destination) throw new Error("One of the selected stores is inactive or unavailable.");
-    const [batch] = await tx.select().from(batches).where(eq(batches.id, batchId)).limit(1);
-    if (!batch) throw new Error("The selected stock batch no longer exists.");
-    const [sourceBalance] = await tx.select().from(storeStock).where(and(eq(storeStock.storeId, fromStoreId), eq(storeStock.batchId, batchId))).for("update").limit(1);
-    if (!sourceBalance || Number(sourceBalance.quantity) + 0.000001 < quantity) throw new Error("The source store does not have enough stock for this transfer.");
-    const [transfer] = await tx.insert(stockTransfers).values({
-      reference: `TRF-${todayDateTz().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`,
-      fromStoreId, toStoreId, reason: reason || null, createdBy: actor.id,
-    }).returning({ id: stockTransfers.id, reference: stockTransfers.reference });
-    const sourceLeft = Number(sourceBalance.quantity) - quantity;
-    await tx.update(storeStock).set({ quantity: sourceLeft.toFixed(3), updatedAt: new Date() }).where(eq(storeStock.id, sourceBalance.id));
-    await tx.insert(storeStock).values({ storeId: toStoreId, batchId, quantity: quantity.toFixed(3) }).onConflictDoUpdate({
-      target: [storeStock.batchId, storeStock.storeId],
-      set: { quantity: sql`${storeStock.quantity} + ${quantity.toFixed(3)}::numeric`, updatedAt: new Date() },
+  try {
+    const [transfer] = await db.transaction(async (tx) => {
+      const [source] = await tx.select().from(stores).where(and(eq(stores.id, fromStoreId), eq(stores.active, true))).limit(1);
+      const [destination] = await tx.select().from(stores).where(and(eq(stores.id, toStoreId), eq(stores.active, true))).limit(1);
+      if (!source || !destination) throw new Error("One of the selected stores is inactive or unavailable.");
+      const [batch] = await tx.select().from(batches).where(eq(batches.id, batchId)).limit(1);
+      if (!batch) throw new Error("The selected stock batch no longer exists.");
+      const [sourceBalance] = await tx.select().from(storeStock)
+        .where(and(eq(storeStock.storeId, fromStoreId), eq(storeStock.batchId, batchId))).for("update").limit(1);
+      if (!sourceBalance || Number(sourceBalance.quantity) + 0.000001 < quantity) {
+        throw new Error("The selected batch does not have enough stock in the source store. Check the available quantity and try again.");
+      }
+      const [createdTransfer] = await tx.insert(stockTransfers).values({
+        reference: `TRF-${todayDateTz().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`,
+        fromStoreId, toStoreId, reason: reason || null, createdBy: actor.id,
+      }).returning({ id: stockTransfers.id, reference: stockTransfers.reference });
+      const sourceLeft = Number(sourceBalance.quantity) - quantity;
+      await tx.update(storeStock).set({ quantity: sourceLeft.toFixed(3), updatedAt: new Date() }).where(eq(storeStock.id, sourceBalance.id));
+      await tx.insert(storeStock).values({ storeId: toStoreId, batchId, quantity: quantity.toFixed(3) }).onConflictDoUpdate({
+        target: [storeStock.batchId, storeStock.storeId],
+        set: { quantity: sql`${storeStock.quantity} + ${quantity.toFixed(3)}::numeric`, updatedAt: new Date() },
+      });
+      await tx.insert(stockTransferItems).values({ transferId: createdTransfer.id, batchId, productId: batch.productId, quantity: quantity.toFixed(3) });
+      await tx.insert(stockMovements).values([
+        { productId: batch.productId, batchId, storeId: fromStoreId, fromStoreId, toStoreId, movementType: "transfer_out", quantity: (-quantity).toFixed(3), referenceType: "stock_transfer", referenceId: createdTransfer.id, actorId: actor.id, reason: reason || `Transfer ${createdTransfer.reference}` },
+        { productId: batch.productId, batchId, storeId: toStoreId, fromStoreId, toStoreId, movementType: "transfer_in", quantity: quantity.toFixed(3), referenceType: "stock_transfer", referenceId: createdTransfer.id, actorId: actor.id, reason: reason || `Transfer ${createdTransfer.reference}` },
+      ]);
+      await tx.insert(auditLogs).values({ actorId: actor.id, action: "stock.transfer", entityType: "stock_transfer", entityId: createdTransfer.id, details: { reference: createdTransfer.reference, from: source.name, to: destination.name, batchId, quantity } });
+      return [createdTransfer] as const;
     });
-    await tx.insert(stockTransferItems).values({ transferId: transfer.id, batchId, productId: batch.productId, quantity: quantity.toFixed(3) });
-    await tx.insert(stockMovements).values([
-      { productId: batch.productId, batchId, storeId: fromStoreId, fromStoreId, toStoreId, movementType: "transfer_out", quantity: (-quantity).toFixed(3), referenceType: "stock_transfer", referenceId: transfer.id, actorId: actor.id, reason: reason || `Transfer ${transfer.reference}` },
-      { productId: batch.productId, batchId, storeId: toStoreId, fromStoreId, toStoreId, movementType: "transfer_in", quantity: quantity.toFixed(3), referenceType: "stock_transfer", referenceId: transfer.id, actorId: actor.id, reason: reason || `Transfer ${transfer.reference}` },
-    ]);
-    await tx.insert(auditLogs).values({ actorId: actor.id, action: "stock.transfer", entityType: "stock_transfer", entityId: transfer.id, details: { reference: transfer.reference, from: source.name, to: destination.name, batchId, quantity } });
-  });
-  revalidatePath("/stores"); revalidatePath("/inventory"); revalidatePath("/products"); revalidatePath("/dashboard");
+    revalidatePath("/stores"); revalidatePath("/inventory"); revalidatePath("/products"); revalidatePath("/dashboard");
+    return { success: `Stock transfer ${transfer.reference} recorded successfully.` };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    return { error: message || "Could not record this stock transfer. Please check the selected store, batch and quantity." };
+  }
 }
 
 export async function requestDiscountApprovalAction(_previous: { error?: string; requestId?: string; success?: string }, formData: FormData): Promise<{ error?: string; requestId?: string; success?: string }> {
