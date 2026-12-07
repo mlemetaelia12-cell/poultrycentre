@@ -15,7 +15,7 @@ export default async function InventoryPage() {
   const actor = await requireUser();
   const { activeStore } = await getStoreWorkspace(actor);
   const [batchRows, productRows] = await Promise.all([
-    db.select({ batch: batches, product: products.name, sku: products.sku, unit: products.baseUnit, storeId: storeStock.storeId, storeName: stores.name, storeQuantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).innerJoin(products, eq(products.id, batches.productId)).innerJoin(stores, eq(stores.id, storeStock.storeId)).where(and(gt(storeStock.quantity, "0"), activeStore ? eq(storeStock.storeId, activeStore.id) : undefined)).orderBy(asc(batches.expiryDate)).limit(1000),
+    db.select({ batch: batches, product: products.name, sku: products.sku, unit: products.baseUnit, storeId: storeStock.storeId, storeName: stores.name, storeQuantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).innerJoin(products, eq(products.id, batches.productId)).innerJoin(stores, eq(stores.id, storeStock.storeId)).where(and(gt(storeStock.quantity, "0"), eq(products.active, true), activeStore ? eq(storeStock.storeId, activeStore.id) : undefined)).orderBy(asc(batches.expiryDate)).limit(1000),
     db.select({ id: products.id, name: products.name, sku: products.sku }).from(products).where(eq(products.active, true)).orderBy(asc(products.name)),
   ]);
   const today = todayDateTz();
