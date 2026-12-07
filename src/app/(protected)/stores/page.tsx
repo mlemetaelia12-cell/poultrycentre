@@ -62,7 +62,7 @@ export default async function StoresPage() {
             quantity: batch.quantity,
           }))}
           action={transferStockAction}
-        /> </form>
+        />
       </section>}
     </div>
     <section className="card mt-5 overflow-hidden">
