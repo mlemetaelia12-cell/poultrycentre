@@ -1,4 +1,4 @@
-import { desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { branches, stores, storeStock, batches, products, stockTransfers, users, stockTransferItems, stockMovements } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
