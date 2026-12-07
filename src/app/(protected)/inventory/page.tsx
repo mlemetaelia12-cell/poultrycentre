@@ -1,7 +1,7 @@
 import { and, asc, eq, gt } from "drizzle-orm";
 import { CalendarClock, PackageSearch, SlidersHorizontal } from "lucide-react";
 import { getDb } from "@/db";
-import { batches, products, stores, storeStock } from "@/db/schema";
+import { batches, products, storeStock } from "@/db/schema";
 import { PageHeader } from "@/components/page-header";
 import { DataTable } from "@/components/data-table";
 import { ActionForm } from "@/components/action-form";
