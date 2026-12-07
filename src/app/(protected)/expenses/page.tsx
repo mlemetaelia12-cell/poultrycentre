@@ -8,13 +8,14 @@ import { PageHeader } from "@/components/page-header";
 import { dateTime, money, todayDateTz } from "@/lib/format";
 import { getLocale } from "@/i18n/server";
 import { getStoreWorkspace } from "@/lib/store-workspace";
+import { requireUser } from "@/lib/auth";
 import { ExpenseReportTools } from "@/components/expense-report-tools";
 
 const validDate = (value?: string) => Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime()));
 
-export default async function ExpensesPage({ searchParams }: { searchParams?: Promise<{ from?: string; to?: string }> }) {
+export default async function ExpensesPage({ searchParams }: { searchParams?: Promise<{ from?: string; to?: string; category?: string }> }) {
   const db = getDb();
-  const actor = await (await import("@/lib/auth")).requireUser();
+  const actor = await requireUser();
   const locale = await getLocale();
   const sw = locale === "sw";
   const { activeStore } = await getStoreWorkspace(actor);
@@ -23,14 +24,18 @@ export default async function ExpensesPage({ searchParams }: { searchParams?: Pr
   const params = searchParams ? await searchParams : undefined;
   const from = validDate(params?.from) ? params!.from! : monthStart;
   const to = validDate(params?.to) ? params!.to! : today;
+  const requestedCategory = params?.category ?? "";
   const fromDate = new Date(`${from}T00:00:00+03:00`);
   const toExclusive = new Date(`${to}T00:00:00+03:00`);
   toExclusive.setUTCDate(toExclusive.getUTCDate() + 1);
   const storeFilter = activeStore ? or(eq(expenses.storeId, activeStore.id), isNull(expenses.storeId)) : undefined;
-  const rows = await db.select({ expense: expenses, staff: users.displayName })
+  const periodRows = await db.select({ expense: expenses, staff: users.displayName })
     .from(expenses).innerJoin(users, eq(expenses.createdBy, users.id))
     .where(and(gte(expenses.spentAt, fromDate), lt(expenses.spentAt, toExclusive), storeFilter))
     .orderBy(desc(expenses.spentAt)).limit(1000);
+  const categoryOptions = [...new Set(periodRows.map((row) => row.expense.category))].sort();
+  const selectedCategory = categoryOptions.includes(requestedCategory) ? requestedCategory : "";
+  const rows = selectedCategory ? periodRows.filter((row) => row.expense.category === selectedCategory) : periodRows;
 
   const grouped = new Map<string, typeof rows>();
   for (const row of rows) {
@@ -61,10 +66,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams?: Pr
       <div className="card p-4"><p className="text-xs text-slate-500">{sw ? "Stoo / workspace" : "Store workspace"}</p><p className="mt-2 truncate text-sm font-extrabold text-slate-900">{activeStore?.name ?? "—"}</p></div>
     </div>
     <div className="no-print mb-4 grid gap-3">
-      <form method="get" className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto] lg:items-end">
+      <form method="get" className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto_auto] lg:items-end">
         <div><label className="field-label" htmlFor="expense-from">{sw ? "Kuanzia tarehe" : "From date"}</label><input id="expense-from" name="from" type="date" value={from} className="field" /></div>
         <div><label className="field-label" htmlFor="expense-to">{sw ? "Mpaka tarehe" : "To date"}</label><input id="expense-to" name="to" type="date" value={to} className="field" /></div>
+        <div><label className="field-label" htmlFor="expense-category">{sw ? "Kundi" : "Category"}</label><select id="expense-category" name="category" value={selectedCategory} className="field"><option value="">{sw ? "Makundi yote" : "All categories"}</option>{categoryOptions.map((item) => <option key={item} value={item}>{item}</option>)}</select></div>
         <button className="min-h-11 rounded-xl bg-forest-700 px-4 text-xs font-bold text-white">{sw ? "Tumia kichujio" : "Apply filter"}</button>
+        <a href={`/expenses?from=${monthStart}&to=${today}`} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 px-4 text-xs font-bold text-slate-600">{sw ? "Mwezi huu" : "This month"}</a>
         <a href={`/expenses?from=${today}&to=${today}`} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 px-4 text-xs font-bold text-slate-600">{sw ? "Leo" : "Today"}</a>
       </form>
       <ExpenseReportTools message={shareMessage} locale={locale} />
