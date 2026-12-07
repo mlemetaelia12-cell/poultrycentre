@@ -38,3 +38,11 @@ img, svg, video, canvas { max-width: 100%; }
 main, section, article, form { min-width: 0; }
 input, select, textarea { max-width: 100%; }
 @media (max-width: 639px) { .data-table th, .data-table td { padding: .7rem .75rem; } }
+
+/* Poultry Centre mobile usability */
+@media (max-width: 639px) {
+  html, body { max-width: 100%; overflow-x: hidden; }
+  .field { min-width: 0; font-size: 16px; }
+  .data-table { min-width: 560px; }
+  main { padding-left: .75rem; padding-right: .75rem; }
+}

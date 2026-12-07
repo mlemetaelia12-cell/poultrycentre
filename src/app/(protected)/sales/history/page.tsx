@@ -2,7 +2,7 @@ import Link from "next/link";
 import { and, asc, count, desc, eq, gte, ilike, inArray, lt, or, type SQL } from "drizzle-orm";
 import { CalendarDays, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { getDb } from "@/db";
-import { customers, payments, products, saleItems, sales, users } from "@/db/schema";
+import { customers, payments, products, saleItems, sales, users, stores } from "@/db/schema";
 import { PageHeader } from "@/components/page-header";
 import { requirePermission } from "@/lib/auth";
 import { dateTime, money, todayDateTz } from "@/lib/format";
@@ -10,8 +10,6 @@ import { getLocale, t } from "@/i18n/server";
 
 const PAGE_SIZE = 25;
 const isDate = (value: string | undefined): value is string => Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime()) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value);
-const dayStart = (value: string) => new Date(`${value}T00:00:00+03:00`);
-const nextDay = (value: string) => new Date(dayStart(value).getTime() + 24 * 60 * 60 * 1000);
 
 export default async function SalesHistoryPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string; q?: string; page?: string }> }) {
   const actor = await requirePermission("sales:read");
@@ -28,8 +26,8 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
     return db.select({ saleId: saleItems.saleId }).from(saleItems).innerJoin(products, eq(saleItems.productId, products.id)).where(ilike(products.name, `%${search}%`));
   }
   const filters: SQL[] = [];
-  if (from) filters.push(gte(sales.createdAt, dayStart(from)));
-  if (to) filters.push(lt(sales.createdAt, nextDay(to)));
+  if (from) filters.push(gte(sales.saleDate, from));
+  if (to) { const exclusiveTo = new Date(`${to}T00:00:00Z`); exclusiveTo.setUTCDate(exclusiveTo.getUTCDate() + 1); filters.push(lt(sales.saleDate, exclusiveTo.toISOString().slice(0, 10))); }
   if (actor.role === "cashier") filters.push(eq(sales.createdBy, actor.id));
   if (query) filters.push(or(
     ilike(sales.receiptNumber, `%${query}%`),
@@ -40,7 +38,7 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
   const condition = filters.length ? and(...filters) : undefined;
   const [totalRows, rows] = await Promise.all([
     db.select({ value: count() }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id)).innerJoin(users, eq(sales.createdBy, users.id)).where(condition),
-    db.select({ sale: sales, customer: customers.name, cashier: users.displayName }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id)).innerJoin(users, eq(sales.createdBy, users.id)).where(condition).orderBy(desc(sales.createdAt)).limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE),
+    db.select({ sale: sales, customer: customers.name, cashier: users.displayName, storeName: stores.name }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id)).innerJoin(users, eq(sales.createdBy, users.id)).leftJoin(stores, eq(sales.storeId, stores.id)).where(condition).orderBy(desc(sales.createdAt)).limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE),
   ]);
   const total = Number(totalRows[0]?.value ?? 0);
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -123,11 +121,11 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
 
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2 text-sm font-semibold text-slate-700"><CalendarDays size={17} className="text-forest-700" />{total.toLocaleString()} {locale === "sw" ? "mauzo yamepatikana" : `sale${total === 1 ? "" : "s"} found`}</div><p className="text-xs text-slate-500">{locale === "sw" ? "Ukurasa" : "Page"} {Math.min(page, pageCount)} {locale === "sw" ? "wa" : "of"} {pageCount} · {locale === "sw" ? "Saa za Tanzania" : "Tanzania time"}</p></div>
     {rows.length ? <div className="space-y-3">
-      {rows.map(({ sale, customer, cashier }) => {
+      {rows.map(({ sale, customer, cashier, storeName }) => {
         const items = itemsBySale.get(sale.id) ?? [];
         return <article key={sale.id} className="card min-w-0 p-4 sm:p-5">
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="break-all text-sm font-extrabold text-slate-800">{sale.receiptNumber}</p><span className={`badge ${sale.status === "completed" ? "badge-green" : sale.status === "void" ? "badge-red" : "badge-amber"}`}>{sale.status}</span></div><p className="mt-1 text-xs text-slate-500">{dateTime(sale.createdAt)} · {customer ?? "Walk-in customer"} · {cashier}</p></div>
+            <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="break-all text-sm font-extrabold text-slate-800">{sale.receiptNumber}</p><span className={`badge ${sale.status === "completed" ? "badge-green" : sale.status === "void" ? "badge-red" : "badge-amber"}`}>{sale.status}</span></div><p className="mt-1 text-xs text-slate-500">{dateTime(sale.createdAt)} · {sale.saleDate} · {storeName ?? "Main Store"} · {customer ?? "Walk-in customer"} · {cashier}</p></div>
             <Link href={`/receipts/${sale.id}`} className="inline-flex min-h-9 items-center rounded-lg border border-forest-200 px-3 text-xs font-semibold text-forest-700 hover:bg-forest-50">{t(locale, "viewSaleDetails")}</Link>
           </div>
           <div className="mt-4 border-t border-slate-100 pt-3">

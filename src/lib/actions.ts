@@ -3,7 +3,7 @@
 import "server-only";
 import argon2 from "argon2";
 import { randomUUID } from "node:crypto";
-import { and, asc, count, eq, gt, gte, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -11,7 +11,7 @@ import { getDb } from "@/db";
 import {
   authAttempts, auditLogs, batches, businessSettings, cashierShifts, categories, customers, debtTransactions, operationRequests,
   expenses, notifications, paymentAllocations, payments, products, purchaseItems, purchasePayments, purchases, saleItems, sales, sessions,
-  quarantinedStock, stockMovements, suppliers, unitConversions, users, exchanges, draftOrders, draftOrderItems,
+  quarantinedStock, stockMovements, suppliers, unitConversions, users, exchanges, draftOrders, draftOrderItems, discountApprovalRequests, stores, storeStock, branches, stockTransfers, stockTransferItems,
 } from "@/db/schema";
 import { createSession, getSession, isMobileUserAgent, requestMeta, SESSION_COOKIE, sha256 } from "./auth";
 import { requirePermission, requireUser } from "./auth";
@@ -191,16 +191,24 @@ export async function receivePurchaseAction(_previous: ActionState, formData: Fo
   let lines: z.infer<typeof purchaseLineSchema>;
   try { lines = parseJson(formData.get("items"), purchaseLineSchema); } catch (error) { return { error: error instanceof Error ? error.message : "Purchase items are invalid." }; }
   const supplierId = safeText(formData.get("supplierId"), 36);
+  const requestedStoreId = safeText(formData.get("storeId"), 36);
+  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Select a valid receiving store." };
   const purchaseMethod = paymentMethods.find((method) => method === formData.get("paymentMethod"));
   if (!purchaseMethod) return { error: "Select how this supplier purchase was paid." };
   const paymentReference = safeText(formData.get("paymentReference"), 120);
   if (supplierId && !uuidSchema.safeParse(supplierId).success) return { error: "Select a valid supplier." };
   for (const line of lines) if (line.expiryDate < todayDateTz()) return { error: "Expired stock cannot be received as sellable inventory." };
   const db = getDb();
+  const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+  const receivingStoreId = requestedStoreId || defaultStore?.id || "";
+  if (!uuidSchema.safeParse(receivingStoreId).success) return { error: "Main Store is not configured. Run the store migration first." };
+  const [receivingStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, receivingStoreId), eq(stores.active, true))).limit(1);
+  if (!receivingStore) return { error: "The selected receiving store is inactive or unavailable." };
+  if (actor.role === "stock_attendant" && actor.defaultStoreId && receivingStoreId !== actor.defaultStoreId) return { error: "You can only receive stock into your assigned store." };
   const totalCents = lines.reduce((sum, item) => sum + toCents(item.quantity * item.unitCost), 0);
   const invoiceNumber = safeText(formData.get("invoiceNumber"), 100);
   const notes = safeText(formData.get("notes"), 1000);
-  const fingerprint = sha256(JSON.stringify({ actorId: actor.id, supplierId, invoiceNumber, notes, paymentMethod: purchaseMethod, paymentReference, lines }));
+  const fingerprint = sha256(JSON.stringify({ actorId: actor.id, supplierId, storeId: receivingStoreId, invoiceNumber, notes, paymentMethod: purchaseMethod, paymentReference, lines }));
   try {
     const operation = await db.transaction(async (tx) => {
       const [claim] = await tx.insert(operationRequests).values({ actorId: actor.id, scope: "purchase.receive", idempotencyKey, fingerprint }).onConflictDoNothing().returning({ id: operationRequests.id });
@@ -211,15 +219,16 @@ export async function receivePurchaseAction(_previous: ActionState, formData: Fo
         return { duplicate: true as const, entityId: prior.entityId };
       }
       const reference = `PUR-${todayDateTz().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
-      const [purchase] = await tx.insert(purchases).values({ reference, supplierId: supplierId || null, invoiceNumber: invoiceNumber || null, subtotal: (totalCents / 100).toFixed(2), notes: notes || null, createdBy: actor.id }).returning({ id: purchases.id });
+      const [purchase] = await tx.insert(purchases).values({ reference, supplierId: supplierId || null, storeId: receivingStoreId, invoiceNumber: invoiceNumber || null, subtotal: (totalCents / 100).toFixed(2), notes: notes || null, createdBy: actor.id }).returning({ id: purchases.id });
       await tx.insert(purchasePayments).values({ purchaseId: purchase.id, amount: (totalCents / 100).toFixed(2), method: purchaseMethod, reference: paymentReference || null, paidBy: actor.id });
       for (const line of lines) {
         const product = await tx.select({ id: products.id }).from(products).where(and(eq(products.id, line.productId), eq(products.active, true))).limit(1);
         if (!product.length) throw new Error("A selected product is no longer active.");
         const lineCents = toCents(line.quantity * line.unitCost);
         const [batch] = await tx.insert(batches).values({ productId: line.productId, batchNumber: line.batchNumber, expiryDate: line.expiryDate, quantityReceived: line.quantity.toFixed(3), quantityRemaining: line.quantity.toFixed(3), unitCost: (toCents(line.unitCost) / 100).toFixed(2), purchaseId: purchase.id }).returning({ id: batches.id });
+        await tx.insert(storeStock).values({ storeId: receivingStoreId, batchId: batch.id, quantity: line.quantity.toFixed(3) });
         await tx.insert(purchaseItems).values({ purchaseId: purchase.id, productId: line.productId, batchNumber: line.batchNumber, expiryDate: line.expiryDate, quantity: line.quantity.toFixed(3), unitCost: (toCents(line.unitCost) / 100).toFixed(2), lineTotal: (lineCents / 100).toFixed(2) });
-        await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "purchase", quantity: line.quantity.toFixed(3), referenceType: "purchase", referenceId: purchase.id, actorId: actor.id, reason: "Stock received" });
+        await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "purchase", quantity: line.quantity.toFixed(3), storeId: receivingStoreId, referenceType: "purchase", referenceId: purchase.id, actorId: actor.id, reason: "Stock received" });
       }
       await tx.insert(auditLogs).values({ actorId: actor.id, action: "purchase.receive", entityType: "purchase", entityId: purchase.id, details: { reference, lineCount: lines.length, total: (totalCents / 100).toFixed(2) } });
       await tx.update(operationRequests).set({ entityType: "purchase", entityId: purchase.id }).where(eq(operationRequests.id, claim.id));
@@ -245,12 +254,17 @@ export async function saveDraftOrderAction(_previous: ActionState, formData: For
   }
 
   const draftId = safeText(formData.get("draftOrderId"), 36);
-  const customerId = safeText(formData.get("customerId"), 36);
+  let customerId = safeText(formData.get("customerId"), 36);
+  const newCustomerName = safeText(formData.get("newCustomerName"), 180);
+  const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
+  const newCustomerCreditLimit = safeNumber(formData.get("newCustomerCreditLimit"), 0);
   const draftOrderId = safeText(formData.get("draftOrderId"), 36);
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
 
   if (draftId && !uuidSchema.safeParse(draftId).success) return { error: "Draft order reference is invalid." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
+  if (newCustomerCreditLimit < 0 || newCustomerCreditLimit > 999999999) return { error: "New customer credit limit is invalid." };
+  if (newCustomerCreditLimit < 0 || newCustomerCreditLimit > 999999999) return { error: "New customer credit limit is invalid." };
   if (!lines.length) return { error: "Add at least one product before saving the draft." };
 
   const customerNameInput = safeText(formData.get("customerName"), 180);
@@ -402,40 +416,36 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
     lines = parseJson(formData.get("items"), saleLineSchema);
     paymentLines = parseJson(formData.get("payments"), salePaymentsSchema);
   } catch (error) { return { error: error instanceof Error ? error.message : "Sale details are invalid." }; }
-  const customerId = safeText(formData.get("customerId"), 36);
+  let customerId = safeText(formData.get("customerId"), 36);
+  const newCustomerName = safeText(formData.get("newCustomerName"), 180);
+  const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
+  const newCustomerCreditLimit = safeNumber(formData.get("newCustomerCreditLimit"), 0);
   const draftOrderId = safeText(formData.get("draftOrderId"), 36);
+  const requestedStoreId = safeText(formData.get("storeId"), 36);
+  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Select a valid selling store." };
   if (draftOrderId && !uuidSchema.safeParse(draftOrderId).success) return { error: "Draft order reference is invalid." };
   if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
   const dueDate = safeText(formData.get("dueDate"), 10);
+  const saleDate = safeText(formData.get("saleDate"), 10) || todayDateTz();
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(saleDate) || new Date(`${saleDate}T00:00:00Z`).toISOString().slice(0, 10) !== saleDate || saleDate > todayDateTz()) return { error: "Choose a valid sale date that is today or earlier." };
   if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || new Date(`${dueDate}T00:00:00Z`).toISOString().slice(0, 10) !== dueDate || dueDate < todayDateTz())) return { error: "Choose a valid credit due date that is today or later." };
   const saleType = formData.get("saleType") === "wholesale" ? "wholesale" : "retail";
   const discount = safeNumber(formData.get("discount"), 0);
   if (discount < 0 || discount > 999999999) return { error: "Discount amount is invalid." };
-  const approverUsername = safeText(formData.get("approverUsername"), 40);
-const approverPasswordValue = formData.get("approverPassword");
-const approverPassword = typeof approverPasswordValue === "string" ? approverPasswordValue : "";
-
-if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
-  if (!approverUsername || !approverPassword || approverPassword.length > 200) {
-    return { error: "Owner or Manager approval credentials are required for this discount." };
+  const approvalRequestId = safeText(formData.get("approvalRequestId"), 36);
+  if (discount > 0 && actor.role === "cashier" && !uuidSchema.safeParse(approvalRequestId).success) {
+    return { error: "This discount must be approved by the owner before completing the sale." };
   }
-}
-
-const notes = safeText(formData.get("notes"), 1000);
-
-const fingerprint = sha256(JSON.stringify({
-  actorId: actor.id,
-  lines,
-  paymentLines,
-  customerId,
-  draftOrderId,
-  dueDate,
-  saleType,
-  discount,
-  approverUsername: discount > 0 && actor.role !== "owner" && actor.role !== "manager" ? approverUsername : null,
-  approverPassword: discount > 0 && actor.role !== "owner" && actor.role !== "manager" ? approverPassword : null,
-  notes,
-}));
+  const notes = safeText(formData.get("notes"), 1000);
+  const db = getDb();
+  const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+  const sellingStoreId = requestedStoreId || defaultStore?.id || "";
+  if (!uuidSchema.safeParse(sellingStoreId).success) return { error: "Main Store is not configured. Apply the store migration first." };
+  if (actor.role === "cashier" && sellingStoreId !== (actor.defaultStoreId ?? defaultStore?.id)) return { error: "You can only sell from your assigned store." };
+  const [sellingStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, sellingStoreId), eq(stores.active, true))).limit(1);
+  if (!sellingStore) return { error: "The selected selling store is inactive or unavailable." };
+  const approvalFingerprint = sha256(JSON.stringify({ actorId: actor.id, lines, paymentLines, customerId, saleDate, newCustomerName, newCustomerPhone, newCustomerCreditLimit, draftOrderId, dueDate, saleType, discount, notes, storeId: sellingStoreId }));
+  const fingerprint = sha256(JSON.stringify({ approvalFingerprint, approvalRequestId }));
 
   try {
     const operation = await getDb().transaction(async (tx) => {
@@ -445,6 +455,16 @@ const fingerprint = sha256(JSON.stringify({
         if (!prior || prior.fingerprint !== fingerprint) throw new Error("This sale submission key was already used for different details. Refresh and review the basket.");
         if (!prior.entityId) throw new Error("This sale is already being processed. Check Sales History before retrying.");
         return { duplicate: true as const, entityId: prior.entityId };
+      }
+      let discountApproverId: string | null = null;
+      if (discount > 0 && actor.role === "cashier") {
+        const [approval] = await tx.select().from(discountApprovalRequests)
+          .where(and(eq(discountApprovalRequests.id, approvalRequestId), eq(discountApprovalRequests.cashierId, actor.id)))
+          .for("update").limit(1);
+        if (!approval || approval.status !== "approved" || approval.consumedAt || approval.fingerprint !== approvalFingerprint || toCents(Number(approval.discount)) !== toCents(discount)) {
+          throw new Error("Owner approval is missing, expired, or the sale details changed. Request approval again.");
+        }
+        discountApproverId = approval.approverId;
       }
       if (draftOrderId) {
         const [draft] = await tx.select().from(draftOrders)
@@ -496,34 +516,7 @@ const fingerprint = sha256(JSON.stringify({
         }
       }
 
-      let discountApproverId: string | null = null;
 
-if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
-  const [approver] = await tx
-    .select({
-      id: users.id,
-      passwordHash: users.passwordHash,
-    })
-    .from(users)
-    .where(and(
-      eq(users.username, approverUsername),
-      eq(users.active, true),
-      eq(users.forcePasswordChange, false),
-      inArray(users.role, ["owner", "manager"]),
-    ))
-    .for("update")
-    .limit(1);
-
-  const validApproval = approver
-    ? await argon2.verify(approver.passwordHash, approverPassword).catch(() => false)
-    : false;
-
-  if (!validApproval || !approver) {
-    throw new Error("Invalid Owner or Manager approval credentials.");
-  }
-
-  discountApproverId = approver.id;
-}
       const saleCalc: Array<{ productId: string; unitName: string; quantity: number; baseQuantity: number; unitPrice: number; lineCents: number; discountCents: number; maxDiscountCents: number }> = [];
       let subtotalCents = 0;
       for (const line of lines) {
@@ -550,12 +543,13 @@ if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
         saleCalc.push({ productId: product.id, unitName: line.unitName, quantity: line.quantity, baseQuantity, unitPrice: configuredPrice, lineCents, discountCents: 0, maxDiscountCents });
         subtotalCents += lineCents;
       }
+      const mainStore = sellingStore;
       const requiredByProduct = new Map<string, number>();
       for (const line of saleCalc) requiredByProduct.set(line.productId, (requiredByProduct.get(line.productId) ?? 0) + line.baseQuantity);
       for (const [productId, requiredQuantity] of requiredByProduct) {
         const [product] = await tx.select({ name: products.name }).from(products).where(eq(products.id, productId)).limit(1);
-        const batchesAvailable = await tx.select().from(batches).where(and(eq(batches.productId, productId), gt(batches.quantityRemaining, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
-        const totalAvailable = batchesAvailable.reduce((sum, batch) => sum + Number(batch.quantityRemaining), 0);
+        const batchesAvailable = await tx.select({ quantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).where(and(eq(storeStock.storeId, mainStore.id), eq(batches.productId, productId), gt(storeStock.quantity, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
+        const totalAvailable = batchesAvailable.reduce((sum, batch) => sum + Number(batch.quantity), 0);
         if (totalAvailable + 0.000001 < requiredQuantity) throw new Error(`Insufficient unexpired stock for ${product?.name ?? "a selected product"}. Available: ${totalAvailable}.`);
       }
       const discountCents = toCents(discount);
@@ -581,7 +575,12 @@ if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
       const paidCents = paymentLines.reduce((sum, item) => sum + toCents(item.amount), 0);
       if (paidCents > totalCents) throw new Error("Payment total cannot be greater than the sale total.");
       const dueCents = totalCents - paidCents;
-      if (dueCents > 0 && !customerId) throw new Error("Select a customer before completing a credit or partially paid sale.");
+      if (dueCents > 0 && !customerId && newCustomerName.length >= 2) {
+        if (newCustomerCreditLimit <= 0 || newCustomerCreditLimit < dueCents / 100) throw new Error("Set a new customer credit limit that covers this sale balance.");
+        const [createdCustomer] = await tx.insert(customers).values({ name: newCustomerName, phone: newCustomerPhone || null, creditLimit: newCustomerCreditLimit.toFixed(2), customerType: saleType }).returning({ id: customers.id });
+        customerId = createdCustomer.id;
+      }
+      if (dueCents > 0 && !customerId) throw new Error("Choose an existing customer or enter the new customer details before completing a credit sale.");
       if (dueCents > 0 && customerId) {
         const [customer] = await tx.select().from(customers).where(and(eq(customers.id, customerId), eq(customers.active, true))).for("update").limit(1);
         if (!customer) throw new Error("The selected customer is unavailable.");
@@ -591,27 +590,30 @@ if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
       }
       const receiptNumber = `PC-${todayDateTz().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
       const [sale] = await tx.insert(sales).values({
-        receiptNumber, customerId: customerId || null, saleType, subtotal: (subtotalCents / 100).toFixed(2), discount: (discountCents / 100).toFixed(2),
+        receiptNumber, saleDate, customerId: customerId || null, saleType, subtotal: (subtotalCents / 100).toFixed(2), discount: (discountCents / 100).toFixed(2),
         total: (totalCents / 100).toFixed(2), amountPaid: (paidCents / 100).toFixed(2), balanceDue: (dueCents / 100).toFixed(2),
-        status: dueCents === 0 ? "completed" : paidCents === 0 ? "credit" : "partial", notes: notes || null, createdBy: actor.id,
+        status: dueCents === 0 ? "completed" : paidCents === 0 ? "credit" : "partial", notes: notes || null, createdBy: actor.id, storeId: sellingStoreId,
       }).returning({ id: sales.id });
 
       for (const line of saleCalc) {
         let remaining = line.baseQuantity;
-        const available = await tx.select().from(batches).where(and(eq(batches.productId, line.productId), gt(batches.quantityRemaining, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
+        const available = await tx.select({ batch: batches, storeQuantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).where(and(eq(storeStock.storeId, sellingStoreId), eq(batches.productId, line.productId), gt(storeStock.quantity, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
         let remainingLineCents = line.lineCents;
         let remainingDiscountCents = line.discountCents;
-        for (const batch of available) {
+        for (const allocation of available) {
           if (remaining <= 0.000001) break;
-          const take = Math.min(remaining, Number(batch.quantityRemaining));
+          const batch = allocation.batch;
+          const take = Math.min(remaining, Number(allocation.storeQuantity));
           const isFinalAllocation = remaining - take <= 0.000001;
           const left = Math.max(0, Number(batch.quantityRemaining) - take);
+          const storeLeft = Math.max(0, Number(allocation.storeQuantity) - take);
           await tx.update(batches).set({ quantityRemaining: left.toFixed(3) }).where(eq(batches.id, batch.id));
+          await tx.update(storeStock).set({ quantity: storeLeft.toFixed(3), updatedAt: new Date() }).where(and(eq(storeStock.batchId, batch.id), eq(storeStock.storeId, sellingStoreId)));
           const lineFraction = take / line.baseQuantity;
           const grossLineCents = isFinalAllocation ? remainingLineCents : Math.min(remainingLineCents, Math.round(line.lineCents * lineFraction));
           const discountShareCents = isFinalAllocation ? remainingDiscountCents : Math.min(remainingDiscountCents, Math.round(line.discountCents * lineFraction));
           await tx.insert(saleItems).values({ saleId: sale.id, productId: line.productId, batchId: batch.id, unitName: line.unitName, quantity: (line.quantity * lineFraction).toFixed(3), baseQuantity: take.toFixed(3), unitPrice: (toCents(line.unitPrice) / 100).toFixed(2), unitCost: batch.unitCost, lineTotal: (grossLineCents / 100).toFixed(2), discountAmount: (discountShareCents / 100).toFixed(2) });
-          await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "sale", quantity: (-take).toFixed(3), referenceType: "sale", referenceId: sale.id, actorId: actor.id, reason: `Receipt ${receiptNumber}` });
+          await tx.insert(stockMovements).values({ productId: line.productId, batchId: batch.id, movementType: "sale", quantity: (-take).toFixed(3), storeId: sellingStoreId, referenceType: "sale", referenceId: sale.id, actorId: actor.id, reason: `Receipt ${receiptNumber}` });
           remainingLineCents -= grossLineCents;
           remainingDiscountCents -= discountShareCents;
           remaining -= take;
@@ -652,6 +654,10 @@ if (discount > 0 && actor.role !== "owner" && actor.role !== "manager") {
         });
       }
 
+      if (discount > 0 && actor.role === "cashier") {
+        await tx.update(discountApprovalRequests).set({ status: "consumed", consumedAt: new Date() })
+          .where(and(eq(discountApprovalRequests.id, approvalRequestId), eq(discountApprovalRequests.status, "approved")));
+      }
       await tx.update(operationRequests).set({ entityType: "sale", entityId: sale.id }).where(eq(operationRequests.id, claim.id));
       return { duplicate: false as const, entityId: sale.id };
     });
@@ -678,7 +684,14 @@ export async function voidUnpaidCreditSaleAction(formData: FormData) {
         const [batch] = await tx.select().from(batches).where(eq(batches.id, item.batchId)).for("update").limit(1);
         if (!batch) throw new Error("An original stock batch is missing. Sale was not cancelled.");
         await tx.update(batches).set({ quantityRemaining: (Number(batch.quantityRemaining) + Number(item.baseQuantity)).toFixed(3) }).where(eq(batches.id, batch.id));
-        await tx.insert(stockMovements).values({ productId: item.productId, batchId: item.batchId, movementType: "void_sale", quantity: Number(item.baseQuantity).toFixed(3), referenceType: "sale_void", referenceId: sale.id, actorId: actor.id, reason: `Restored from approved cancellation: ${reason}` });
+        const [saleMovement] = await tx.select({ storeId: stockMovements.storeId }).from(stockMovements).where(and(eq(stockMovements.referenceId, sale.id), eq(stockMovements.batchId, item.batchId), eq(stockMovements.movementType, "sale"))).limit(1);
+        const [mainStore] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+        const restoreStoreId = saleMovement?.storeId ?? mainStore?.id;
+        if (restoreStoreId) await tx.insert(storeStock).values({ storeId: restoreStoreId, batchId: item.batchId, quantity: Number(item.baseQuantity).toFixed(3) }).onConflictDoUpdate({
+          target: [storeStock.batchId, storeStock.storeId],
+          set: { quantity: sql`${storeStock.quantity} + ${Number(item.baseQuantity).toFixed(3)}::numeric`, updatedAt: new Date() },
+        });
+        await tx.insert(stockMovements).values({ productId: item.productId, batchId: item.batchId, storeId: restoreStoreId ?? null, movementType: "void_sale", quantity: Number(item.baseQuantity).toFixed(3), referenceType: "sale_void", referenceId: sale.id, actorId: actor.id, reason: `Restored from approved cancellation: ${reason}` });
       }
       if (sale.customerId && Number(sale.balanceDue) > 0) {
         await tx.insert(debtTransactions).values({ customerId: sale.customerId, saleId: sale.id, transactionType: "credit", amount: sale.balanceDue, notes: `Reversal of cancelled credit sale ${sale.receiptNumber}: ${reason}`, createdBy: actor.id });
@@ -746,7 +759,7 @@ export async function createExpenseAction(_previous: ActionState, formData: Form
   const actor = await requirePermission("expenses:write", true);
   const idempotencyKey = safeText(formData.get("idempotencyKey"), 36);
   if (!idempotencyKeySchema.safeParse(idempotencyKey).success) return { error: "Refresh the page before recording this expense." };
-  const parsed = z.object({ category: z.enum(["Rent", "Salary", "Transport", "Electricity", "Internet", "Food", "Other"]), description: z.string().trim().min(2).max(1000), amount: z.coerce.number().positive().max(999999999), method: z.enum(paymentMethods), reference: z.string().max(120) }).safeParse({
+  const parsed = z.object({ category: z.string().trim().min(2).max(40), description: z.string().trim().min(2).max(1000), amount: z.coerce.number().positive().max(999999999), method: z.enum(paymentMethods), reference: z.string().max(120) }).safeParse({
     category: formData.get("category"), description: formData.get("description"), amount: formData.get("amount"), method: formData.get("method"), reference: safeText(formData.get("reference"), 120),
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check expense details." };
@@ -778,12 +791,20 @@ export async function createStaffAction(_previous: ActionState, formData: FormDa
     username: formData.get("username"), displayName: formData.get("displayName"), password: formData.get("password"), role: formData.get("role"),
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check staff account details." };
+  const requestedStoreId = safeText(formData.get("defaultStoreId"), 36);
+  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Select a valid assigned store." };
+  const db = getDb();
+  const [mainStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+  const assignedStoreId = requestedStoreId || (parsed.data.role === "cashier" || parsed.data.role === "stock_attendant" ? mainStore?.id ?? null : null);
+  if (assignedStoreId) {
+    const [activeStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, assignedStoreId), eq(stores.active, true))).limit(1);
+    if (!activeStore) return { error: "The assigned store is unavailable." };
+  }
   try {
     const passwordHash = await argon2.hash(parsed.data.password, { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
-    const db = getDb();
     const meta = await requestMeta();
     await db.transaction(async (tx) => {
-      const [created] = await tx.insert(users).values({ username: parsed.data.username, displayName: parsed.data.displayName, passwordHash, role: parsed.data.role as Role, forcePasswordChange: true }).returning({ id: users.id });
+      const [created] = await tx.insert(users).values({ username: parsed.data.username, displayName: parsed.data.displayName, passwordHash, role: parsed.data.role as Role, forcePasswordChange: true, defaultStoreId: assignedStoreId }).returning({ id: users.id });
       await tx.insert(auditLogs).values({ actorId: actor.id, action: "staff.create", entityType: "user", entityId: created.id, details: { username: parsed.data.username, role: parsed.data.role }, ipHash: sha256(meta.ip) });
     });
     revalidatePath("/staff"); return { success: "Staff account created. Ask the staff member to change the temporary password at first sign-in." };
@@ -810,14 +831,27 @@ export async function adjustStockAction(_previous: ActionState, formData: FormDa
   if (parsed.data.direction === "out" && actor.role !== "owner" && actor.role !== "manager") return { error: "Only an owner or manager can approve stock removal adjustments." };
   try {
     await getDb().transaction(async (tx) => {
+      const requestedStoreId = safeText(formData.get("storeId"), 36);
+      if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) throw new Error("Select a valid store.");
+      const [defaultStore] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+      const storeId = requestedStoreId || defaultStore?.id || "";
+      if (!uuidSchema.safeParse(storeId).success) throw new Error("Main Store is not configured.");
+      const [selectedStore] = await tx.select({ id: stores.id }).from(stores).where(and(eq(stores.id, storeId), eq(stores.active, true))).limit(1);
+      if (!selectedStore) throw new Error("Selected store is unavailable.");
+      if (actor.role === "stock_attendant" && actor.defaultStoreId && storeId !== actor.defaultStoreId) throw new Error("You can only adjust stock in your assigned store.");
       const [batch] = await tx.select().from(batches).where(and(eq(batches.id, parsed.data.batchId), eq(batches.productId, parsed.data.productId))).for("update").limit(1);
       if (!batch) throw new Error("Selected batch was not found.");
+      const [storeBalance] = await tx.select().from(storeStock).where(and(eq(storeStock.storeId, storeId), eq(storeStock.batchId, batch.id))).for("update").limit(1);
+      const storeCurrent = Number(storeBalance?.quantity ?? 0);
       const current = Number(batch.quantityRemaining);
       const next = parsed.data.direction === "in" ? current + parsed.data.quantity : current - parsed.data.quantity;
-      if (next < -0.000001) throw new Error("Adjustment cannot make stock negative.");
+      const storeNext = parsed.data.direction === "in" ? storeCurrent + parsed.data.quantity : storeCurrent - parsed.data.quantity;
+      if (next < -0.000001 || storeNext < -0.000001) throw new Error("Adjustment cannot make this store stock negative.");
       await tx.update(batches).set({ quantityRemaining: Math.max(0, next).toFixed(3) }).where(eq(batches.id, batch.id));
+      if (storeBalance) await tx.update(storeStock).set({ quantity: Math.max(0, storeNext).toFixed(3), updatedAt: new Date() }).where(eq(storeStock.id, storeBalance.id));
+      else if (parsed.data.direction === "in") await tx.insert(storeStock).values({ storeId, batchId: batch.id, quantity: parsed.data.quantity.toFixed(3) });
       const movement = parsed.data.direction === "in" ? "adjustment_in" : parsed.data.reasonType === "damage" ? "damage" : parsed.data.reasonType === "expiry" ? "expiry" : parsed.data.reasonType === "loss" ? "loss" : "adjustment_out";
-      await tx.insert(stockMovements).values({ productId: batch.productId, batchId: batch.id, movementType: movement, quantity: (parsed.data.direction === "in" ? parsed.data.quantity : -parsed.data.quantity).toFixed(3), reason: parsed.data.reason, actorId: actor.id });
+      await tx.insert(stockMovements).values({ productId: batch.productId, batchId: batch.id, storeId, movementType: movement, quantity: (parsed.data.direction === "in" ? parsed.data.quantity : -parsed.data.quantity).toFixed(3), reason: parsed.data.reason, actorId: actor.id });
       await tx.insert(auditLogs).values({ actorId: actor.id, action: "inventory.adjust", entityType: "batch", entityId: batch.id, details: { direction: parsed.data.direction, reasonType: parsed.data.reasonType, quantity: parsed.data.quantity, reason: parsed.data.reason } });
       await tx.insert(notifications).values({ type: "stock_adjustment", title: "Stock adjustment recorded", message: `${parsed.data.quantity} units adjusted: ${parsed.data.reason}`, recordType: "batch", recordId: batch.id });
     });
@@ -826,18 +860,192 @@ export async function adjustStockAction(_previous: ActionState, formData: FormDa
   } catch (error) { return { error: error instanceof Error ? error.message : "Stock adjustment failed." }; }
 }
 
+export async function createBranchAction(formData: FormData): Promise<void> {
+  const actor = await requirePermission("inventory:write", true);
+  if (actor.role !== "owner") throw new Error("Only the owner can create a branch.");
+  const name = safeText(formData.get("name"), 120);
+  const location = safeText(formData.get("location"), 1000);
+  const phone = safeText(formData.get("phone"), 32);
+  if (name.length < 2) throw new Error("Enter a branch name.");
+  await getDb().transaction(async (tx) => {
+    const [branch] = await tx.insert(branches).values({ name, location: location || null, phone: phone || null, createdBy: actor.id }).returning({ id: branches.id });
+    await tx.insert(stores).values({ branchId: branch.id, name: `${name} Store`, storeType: "branch" });
+    await tx.insert(auditLogs).values({ actorId: actor.id, action: "branch.create", entityType: "branch", entityId: branch.id, details: { name, location } });
+  });
+  revalidatePath("/stores"); revalidatePath("/dashboard");
+}
+
+export async function createShopStoreAction(formData: FormData): Promise<void> {
+  const actor = await requirePermission("inventory:write", true);
+  if (actor.role !== "owner") throw new Error("Only the owner can create a shop store.");
+  const branchId = safeText(formData.get("branchId"), 36);
+  const name = safeText(formData.get("name"), 120);
+  if (!uuidSchema.safeParse(branchId).success || name.length < 2) throw new Error("Choose a branch and enter a shop name.");
+  const [branch] = await getDb().select({ id: branches.id }).from(branches).where(and(eq(branches.id, branchId), eq(branches.active, true))).limit(1);
+  if (!branch) throw new Error("The selected branch is unavailable.");
+  const [store] = await getDb().insert(stores).values({ branchId, name, storeType: "shop" }).returning({ id: stores.id });
+  await writeAudit(actor.id, "store.shop_create", "store", store.id, { branchId, name });
+  revalidatePath("/stores");
+}
+
+export async function transferStockAction(formData: FormData): Promise<void> {
+  const actor = await requirePermission("inventory:write", true);
+  const fromStoreId = safeText(formData.get("fromStoreId"), 36);
+  const toStoreId = safeText(formData.get("toStoreId"), 36);
+  const batchId = safeText(formData.get("batchId"), 36);
+  const quantity = safeNumber(formData.get("quantity"), 0);
+  const reason = safeText(formData.get("reason"), 500);
+  if (![fromStoreId, toStoreId, batchId].every((id) => uuidSchema.safeParse(id).success) || fromStoreId === toStoreId) throw new Error("Choose two different valid stores and a stock batch.");
+  if (actor.role === "stock_attendant" && actor.defaultStoreId && fromStoreId !== actor.defaultStoreId) throw new Error("You can only transfer stock out of your assigned store.");
+  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 100000000) throw new Error("Enter a valid transfer quantity.");
+  const db = getDb();
+  await db.transaction(async (tx) => {
+    const [source] = await tx.select().from(stores).where(and(eq(stores.id, fromStoreId), eq(stores.active, true))).limit(1);
+    const [destination] = await tx.select().from(stores).where(and(eq(stores.id, toStoreId), eq(stores.active, true))).limit(1);
+    if (!source || !destination) throw new Error("One of the selected stores is inactive or unavailable.");
+    const [batch] = await tx.select().from(batches).where(eq(batches.id, batchId)).limit(1);
+    if (!batch) throw new Error("The selected stock batch no longer exists.");
+    const [sourceBalance] = await tx.select().from(storeStock).where(and(eq(storeStock.storeId, fromStoreId), eq(storeStock.batchId, batchId))).for("update").limit(1);
+    if (!sourceBalance || Number(sourceBalance.quantity) + 0.000001 < quantity) throw new Error("The source store does not have enough stock for this transfer.");
+    const [transfer] = await tx.insert(stockTransfers).values({
+      reference: `TRF-${todayDateTz().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`,
+      fromStoreId, toStoreId, reason: reason || null, createdBy: actor.id,
+    }).returning({ id: stockTransfers.id, reference: stockTransfers.reference });
+    const sourceLeft = Number(sourceBalance.quantity) - quantity;
+    await tx.update(storeStock).set({ quantity: sourceLeft.toFixed(3), updatedAt: new Date() }).where(eq(storeStock.id, sourceBalance.id));
+    await tx.insert(storeStock).values({ storeId: toStoreId, batchId, quantity: quantity.toFixed(3) }).onConflictDoUpdate({
+      target: [storeStock.batchId, storeStock.storeId],
+      set: { quantity: sql`${storeStock.quantity} + ${quantity.toFixed(3)}::numeric`, updatedAt: new Date() },
+    });
+    await tx.insert(stockTransferItems).values({ transferId: transfer.id, batchId, productId: batch.productId, quantity: quantity.toFixed(3) });
+    await tx.insert(stockMovements).values([
+      { productId: batch.productId, batchId, storeId: fromStoreId, fromStoreId, toStoreId, movementType: "transfer_out", quantity: (-quantity).toFixed(3), referenceType: "stock_transfer", referenceId: transfer.id, actorId: actor.id, reason: reason || `Transfer ${transfer.reference}` },
+      { productId: batch.productId, batchId, storeId: toStoreId, fromStoreId, toStoreId, movementType: "transfer_in", quantity: quantity.toFixed(3), referenceType: "stock_transfer", referenceId: transfer.id, actorId: actor.id, reason: reason || `Transfer ${transfer.reference}` },
+    ]);
+    await tx.insert(auditLogs).values({ actorId: actor.id, action: "stock.transfer", entityType: "stock_transfer", entityId: transfer.id, details: { reference: transfer.reference, from: source.name, to: destination.name, batchId, quantity } });
+  });
+  revalidatePath("/stores"); revalidatePath("/inventory"); revalidatePath("/products"); revalidatePath("/dashboard");
+}
+
+export async function requestDiscountApprovalAction(_previous: { error?: string; requestId?: string; success?: string }, formData: FormData): Promise<{ error?: string; requestId?: string; success?: string }> {
+  const actor = await requirePermission("sales:write", true);
+  if (actor.role !== "cashier") return { error: "Discount approval requests are for cashier accounts only." };
+  let lines: z.infer<typeof saleLineSchema>;
+  let paymentLines: z.infer<typeof salePaymentsSchema>;
+  try {
+    lines = parseJson(formData.get("items"), saleLineSchema);
+    paymentLines = parseJson(formData.get("payments"), salePaymentsSchema);
+  } catch (error) { return { error: error instanceof Error ? error.message : "Sale details are invalid." }; }
+  const subtotalCents = lines.reduce((sum, line) => sum + Math.round(line.quantity * line.unitPrice * 100), 0);
+  const discount = safeNumber(formData.get("discount"), 0);
+  const reason = safeText(formData.get("discountReason"), 500);
+  if (!subtotalCents || discount <= 0 || discount * 100 > subtotalCents) return { error: "Enter a valid discount amount." };
+  if (reason.length < 3) return { error: "Explain why the discount is needed." };
+  const customerId = safeText(formData.get("customerId"), 36);
+  const newCustomerName = safeText(formData.get("newCustomerName"), 180);
+  const newCustomerPhone = safeText(formData.get("newCustomerPhone"), 32);
+  const newCustomerCreditLimit = safeNumber(formData.get("newCustomerCreditLimit"), 0);
+  const draftOrderId = safeText(formData.get("draftOrderId"), 36);
+  const dueDate = safeText(formData.get("dueDate"), 10);
+  const saleDate = safeText(formData.get("saleDate"), 10) || todayDateTz();
+  const saleType = formData.get("saleType") === "wholesale" ? "wholesale" : "retail";
+  const notes = safeText(formData.get("notes"), 1000);
+  const requestedStoreId = safeText(formData.get("storeId"), 36);
+  if (customerId && !uuidSchema.safeParse(customerId).success) return { error: "Select a valid customer." };
+  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Select a valid selling store." };
+  const db = getDb();
+  const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+  const storeId = requestedStoreId || defaultStore?.id || "";
+  if (!uuidSchema.safeParse(storeId).success) return { error: "Main Store is not configured." };
+  if (actor.role === "cashier" && storeId !== (actor.defaultStoreId ?? defaultStore?.id)) return { error: "You can only request a discount for your assigned store." };
+  const [activeStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, storeId), eq(stores.active, true))).limit(1);
+  if (!activeStore) return { error: "The selected selling store is unavailable." };
+  const payload = { actorId: actor.id, lines, paymentLines, customerId, saleDate, newCustomerName, newCustomerPhone, newCustomerCreditLimit, draftOrderId, dueDate, saleType, discount, notes, storeId };
+  const fingerprint = sha256(JSON.stringify(payload));
+  const [owner] = await db.select({ id: users.id }).from(users).where(and(eq(users.role, "owner"), eq(users.active, true))).limit(1);
+  if (!owner) return { error: "No active owner account is configured to approve discounts." };
+  const [pendingRequest] = await db.select({ id: discountApprovalRequests.id }).from(discountApprovalRequests)
+    .where(and(eq(discountApprovalRequests.cashierId, actor.id), eq(discountApprovalRequests.status, "pending"))).limit(1);
+  if (pendingRequest) return { requestId: pendingRequest.id, success: "You already have a discount request waiting for the owner." };
+  const productRows = await db.select({ id: products.id, name: products.name }).from(products).where(inArray(products.id, [...new Set(lines.map((line) => line.productId))]));
+  const productNames = new Map(productRows.map((product) => [product.id, product.name]));
+  if (productRows.length !== new Set(lines.map((line) => line.productId)).size) return { error: "One or more products are no longer available." };
+  try {
+    const [request] = await db.insert(discountApprovalRequests).values({
+      cashierId: actor.id, storeId, subtotal: (subtotalCents / 100).toFixed(2), discount: discount.toFixed(2),
+      reason, fingerprint, orderSummary: lines.map((line) => ({ productName: productNames.get(line.productId) ?? "Unknown product", quantity: line.quantity, unitName: line.unitName, unitPrice: line.unitPrice })),
+      salePayload: payload,
+    }).returning({ id: discountApprovalRequests.id });
+    await db.insert(notifications).values({
+      type: "discount", title: "Discount approval requested",
+      message: `${actor.displayName} requested a ${discount.toFixed(2)} discount. Reason: ${reason}`,
+      recordType: "discount_approval", recordId: request.id, recipientUserId: owner.id,
+    });
+    await writeAudit(actor.id, "discount.request", "discount_approval", request.id, { discount, subtotal: subtotalCents / 100 });
+    revalidatePath("/dashboard"); revalidatePath("/notifications");
+    return { requestId: request.id, success: "Discount request sent to the owner." };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Could not send discount request." };
+  }
+}
+
+export async function getDiscountApprovalStatusAction(requestId: string): Promise<{ status?: string; error?: string }> {
+  const actor = await requireUser();
+  if (!uuidSchema.safeParse(requestId).success) return { error: "Invalid approval reference." };
+  const [request] = await getDb().select({ status: discountApprovalRequests.status, cashierId: discountApprovalRequests.cashierId })
+    .from(discountApprovalRequests).where(eq(discountApprovalRequests.id, requestId)).limit(1);
+  if (!request || (request.cashierId !== actor.id && actor.role !== "owner")) return { error: "Approval request not found." };
+  return { status: request.status };
+}
+
+export async function decideDiscountApprovalAction(formData: FormData): Promise<void> {
+  const actor = await requireUser();
+  if (actor.role !== "owner") throw new Error("Only the owner can approve or decline discounts.");
+  const requestId = safeText(formData.get("requestId"), 36);
+  const decision = formData.get("decision");
+  if (!uuidSchema.safeParse(requestId).success || (decision !== "approved" && decision !== "declined")) return;
+  const db = getDb();
+  const [request] = await db.update(discountApprovalRequests)
+    .set({ status: decision, approverId: actor.id, decidedAt: new Date() })
+    .where(and(eq(discountApprovalRequests.id, requestId), eq(discountApprovalRequests.status, "pending")))
+    .returning({ id: discountApprovalRequests.id, cashierId: discountApprovalRequests.cashierId, discount: discountApprovalRequests.discount });
+  if (!request) return;
+  await db.update(notifications).set({ readAt: new Date() }).where(and(eq(notifications.recipientUserId, actor.id), eq(notifications.recordType, "discount_approval"), eq(notifications.recordId, request.id)));
+  await db.insert(notifications).values({
+    type: "discount", title: decision === "approved" ? "Discount approved" : "Discount declined",
+    message: decision === "approved" ? `Your discount request for ${request.discount} was approved. Return to POS to complete the sale.` : `Your discount request for ${request.discount} was declined. Contact the owner if you need clarification.`,
+    recordType: "discount_approval", recordId: request.id, recipientUserId: request.cashierId,
+  });
+  await writeAudit(actor.id, `discount.${decision}`, "discount_approval", request.id, { cashierId: request.cashierId });
+  revalidatePath("/dashboard"); revalidatePath("/notifications");
+}
+
+export async function getUnreadNotificationCountAction(): Promise<number> {
+  const actor = await requireUser();
+  const db = getDb();
+  const [generalRows, pendingRows] = await Promise.all([
+    db.select({ total: count() }).from(notifications).where(and(
+      isNull(notifications.readAt),
+      or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, actor.id)),
+      or(isNull(notifications.recordType), ne(notifications.recordType, "discount_approval")),
+    )),
+    actor.role === "owner" ? db.select({ total: count() }).from(discountApprovalRequests).where(eq(discountApprovalRequests.status, "pending")) : Promise.resolve([{ total: 0 }]),
+  ]);
+  return (generalRows[0]?.total ?? 0) + (pendingRows[0]?.total ?? 0);
+}
+
 export async function markNotificationReadAction(formData: FormData) {
   const actor = await requirePermission("notifications:write", true);
   const id = safeText(formData.get("id"), 36);
   if (!uuidSchema.safeParse(id).success) return;
-  await getDb().update(notifications).set({ readAt: new Date() }).where(eq(notifications.id, id));
+  await getDb().update(notifications).set({ readAt: new Date() }).where(and(eq(notifications.id, id), or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, actor.id))));
   await writeAudit(actor.id, "notification.read", "notification", id);
   revalidatePath("/notifications");
 }
 
 export async function markAllNotificationsReadAction() {
   const actor = await requirePermission("notifications:write", true);
-  await getDb().update(notifications).set({ readAt: new Date() }).where(isNull(notifications.readAt));
+  await getDb().update(notifications).set({ readAt: new Date() }).where(and(isNull(notifications.readAt), or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, actor.id))));
   await writeAudit(actor.id, "notification.read_all", "notification", null);
   revalidatePath("/notifications");
 }
@@ -957,17 +1165,24 @@ export async function createExchangeAction(_previous: ActionState, formData: For
       const originalValueCents = Math.round((originalNetLine / Number(original.item.baseQuantity)) * parsed.data.quantity * 100);
       const replacementValueCents = Math.round(unitPrice * parsed.data.replacementQuantity * 100);
       const differenceCents = replacementValueCents - originalValueCents;
-      const available = await tx.select().from(batches).where(and(eq(batches.productId, replacement.id), gt(batches.quantityRemaining, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
-      const availableQuantity = available.reduce((sum, batch) => sum + Number(batch.quantityRemaining), 0);
+      const [mainStore] = await tx.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
+      const exchangeStoreId = original.sale.storeId ?? mainStore?.id;
+      if (!exchangeStoreId) throw new Error("The original sale store is not configured.");
+      const [exchangeStore] = await tx.select({ id: stores.id }).from(stores).where(and(eq(stores.id, exchangeStoreId), eq(stores.active, true))).limit(1);
+      if (!exchangeStore) throw new Error("The original sale store is unavailable.");
+      const available = await tx.select({ batch: batches, storeQuantity: storeStock.quantity }).from(storeStock).innerJoin(batches, eq(storeStock.batchId, batches.id)).where(and(eq(storeStock.storeId, exchangeStoreId), eq(batches.productId, replacement.id), gt(storeStock.quantity, "0"), gte(batches.expiryDate, todayDateTz()))).orderBy(asc(batches.expiryDate)).for("update");
+      const availableQuantity = available.reduce((sum, allocation) => sum + Number(allocation.storeQuantity), 0);
       if (availableQuantity + 0.000001 < parsed.data.replacementQuantity) throw new Error(`Insufficient unexpired stock for ${replacement.name}. Available: ${availableQuantity}.`);
       const [exchange] = await tx.insert(exchanges).values({ originalSaleId: original.sale.id, originalSaleItemId: original.item.id, originalBatchId: original.item.batchId, originalProductId: original.item.productId, replacementProductId: replacement.id, quantity: parsed.data.quantity.toFixed(3), replacementQuantity: parsed.data.replacementQuantity.toFixed(3), priceDifference: (differenceCents / 100).toFixed(2), reason: parsed.data.reason, approvedBy: actor.id, inspected: false }).returning({ id: exchanges.id });
       await tx.insert(quarantinedStock).values({ exchangeId: exchange.id, productId: original.item.productId, originalBatchId: original.item.batchId, quantity: parsed.data.quantity.toFixed(3), reason: parsed.data.reason });
       let remainingReplacement = parsed.data.replacementQuantity;
-      for (const batch of available) {
+      for (const allocation of available) {
         if (remainingReplacement <= 0.000001) break;
-        const take = Math.min(remainingReplacement, Number(batch.quantityRemaining));
+        const batch = allocation.batch;
+        const take = Math.min(remainingReplacement, Number(allocation.storeQuantity));
         await tx.update(batches).set({ quantityRemaining: (Number(batch.quantityRemaining) - take).toFixed(3) }).where(eq(batches.id, batch.id));
-        await tx.insert(stockMovements).values({ productId: replacement.id, batchId: batch.id, movementType: "exchange_out", quantity: (-take).toFixed(3), referenceType: "exchange", referenceId: exchange.id, actorId: actor.id, reason: `Replacement for exchange ${exchange.id}` });
+        await tx.update(storeStock).set({ quantity: (Number(allocation.storeQuantity) - take).toFixed(3), updatedAt: new Date() }).where(and(eq(storeStock.batchId, batch.id), eq(storeStock.storeId, exchangeStoreId)));
+        await tx.insert(stockMovements).values({ productId: replacement.id, batchId: batch.id, storeId: exchangeStoreId, movementType: "exchange_out", quantity: (-take).toFixed(3), referenceType: "exchange", referenceId: exchange.id, actorId: actor.id, reason: `Replacement for exchange ${exchange.id}` });
         remainingReplacement -= take;
       }
       if (differenceCents !== 0) await tx.insert(payments).values({ saleId: original.sale.id, customerId: original.sale.customerId, amount: (differenceCents / 100).toFixed(2), method: parsed.data.paymentMethod, paymentType: differenceCents > 0 ? "exchange_difference" : "refund", reference: `Exchange ${exchange.id}`, receivedBy: actor.id });

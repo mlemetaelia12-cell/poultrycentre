@@ -24,7 +24,7 @@ export function canAccessPath(role: Role, pathname: string): boolean {
   if (pathname === "/business-readiness" || pathname.startsWith("/business-readiness/")) return role === "owner" || role === "manager";
   if (pathname === "/exchanges" || pathname.startsWith("/exchanges/")) return role === "owner" || role === "manager";
   const rules: Array<[string, Permission]> = [
-    ["/dashboard", "dashboard:read"], ["/daily-report", "reports:read"], ["/products", "products:read"], ["/categories", "settings:write"], ["/inventory", "inventory:read"],
+    ["/dashboard", "dashboard:read"], ["/stores", "inventory:read"], ["/daily-report", "reports:read"], ["/products", "products:read"], ["/categories", "settings:write"], ["/inventory", "inventory:read"],
     ["/sales", "sales:read"], ["/exchanges", "sales:read"], ["/purchases", "purchases:read"], ["/customers", "customers:read"],
     ["/debts", "debts:read"], ["/expenses", "expenses:read"], ["/reports", "reports:read"],
     ["/staff", "staff:read"], ["/notifications", "notifications:read"], ["/audit", "audit:read"],

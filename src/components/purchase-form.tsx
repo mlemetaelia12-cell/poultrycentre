@@ -8,9 +8,10 @@ import type { Locale } from "@/i18n/messages";
 type Unit = { unitName: string; baseQuantity: string };
 type Product = { id: string; name: string; sku: string; baseUnit: string; buyingPrice: string; units: Unit[] };
 type Supplier = { id: string; name: string };
+type Store = { id: string; name: string; storeType: string };
 type Line = { productId: string; productName: string; batchNumber: string; expiryDate: string; quantity: number; baseQuantity: number; unitCost: number; baseUnit: string };
 
-export function PurchaseForm({ products, suppliers, locale = "en" }: { products: Product[]; suppliers: Supplier[]; locale?: Locale }) {
+export function PurchaseForm({ products, suppliers, stores, locale = "en" }: { products: Product[]; suppliers: Supplier[]; stores: Store[]; locale?: Locale }) {
   const sw = locale === "sw";
   const [state, formAction, pending] = useActionState(receivePurchaseAction, {} as ActionState);
   const [idempotencyKey, setIdempotencyKey] = useState("");
@@ -31,6 +32,7 @@ export function PurchaseForm({ products, suppliers, locale = "en" }: { products:
   const [batchNumber, setBatchNumber] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
   const [supplierId, setSupplierId] = useState("");
+  const [storeId, setStoreId] = useState(stores.find((store) => store.storeType === "main")?.id ?? stores[0]?.id ?? "");
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [notes, setNotes] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cash");
@@ -48,9 +50,9 @@ export function PurchaseForm({ products, suppliers, locale = "en" }: { products:
 
   return <form action={formAction} className="min-w-0 space-y-4">
     <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
-    <input type="hidden" name="supplierId" value={supplierId} /><input type="hidden" name="invoiceNumber" value={invoiceNumber} /><input type="hidden" name="notes" value={notes} /><input type="hidden" name="paymentMethod" value={paymentMethod} /><input type="hidden" name="paymentReference" value={paymentReference} />
+    <input type="hidden" name="supplierId" value={supplierId} /><input type="hidden" name="storeId" value={storeId} /><input type="hidden" name="invoiceNumber" value={invoiceNumber} /><input type="hidden" name="notes" value={notes} /><input type="hidden" name="paymentMethod" value={paymentMethod} /><input type="hidden" name="paymentReference" value={paymentReference} />
     <input type="hidden" name="items" value={JSON.stringify(items.map((item) => ({ productId: item.productId, batchNumber: item.batchNumber, expiryDate: item.expiryDate, quantity: item.baseQuantity, unitCost: item.unitCost })))} />
-    <div className="grid gap-3 sm:grid-cols-2"><div><label className="field-label">{sw ? "Msambazaji" : "Supplier"}</label><select className="field" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}><option value="">{sw ? "Chagua msambazaji" : "Select supplier"}</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div><div><label className="field-label">{sw ? "Namba ya ankara ya msambazaji" : "Supplier invoice number"}</label><input className="field" value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value)} /></div></div>
+    <div className="grid gap-3 sm:grid-cols-3"><div><label className="field-label">{sw ? "Stoo ya kupokea" : "Receiving store"}</label><select className="field" value={storeId} onChange={(e) => setStoreId(e.target.value)} required><option value="">{sw ? "Chagua stoo" : "Select store"}</option>{stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select></div><div><label className="field-label">{sw ? "Msambazaji" : "Supplier"}</label><select className="field" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}><option value="">{sw ? "Chagua msambazaji" : "Select supplier"}</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div><div><label className="field-label">{sw ? "Namba ya ankara ya msambazaji" : "Supplier invoice number"}</label><input className="field" value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value)} /></div></div>
     <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 xl:grid-cols-6">
       <div className="xl:col-span-2"><label className="field-label">{sw ? "Bidhaa *" : "Product *"}</label><select className="field" value={productId} onChange={(e) => { const value = e.target.value; const product = products.find((p) => p.id === value); setProductId(value); setUnitName(product?.baseUnit ?? "piece"); setUnitCost(product?.buyingPrice ?? "0"); }}><option value="">{sw ? "Chagua bidhaa" : "Select product"}</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.sku}</option>)}</select></div>
       <div><label className="field-label">{sw ? "Kipimo cha kununua" : "Purchase unit"}</label><select className="field" value={unitName} onChange={(e) => { const nextUnit = e.target.value; const nextFactor = Number(selected?.units.find((u) => u.unitName === nextUnit)?.baseQuantity ?? 1); setUnitName(nextUnit); setUnitCost((Number(selected?.buyingPrice ?? 0) * nextFactor).toFixed(2)); }}><option value={selected?.baseUnit}>{selected?.baseUnit}</option>{selected?.units.map((u) => <option key={u.unitName} value={u.unitName}>{u.unitName} ({u.baseQuantity})</option>)}</select></div>

@@ -21,7 +21,7 @@ export const accessModeEnum = pgEnum("access_mode", ["full", "dashboard"]);
 export const listingStatusEnum = pgEnum("record_status", ["active", "void", "draft"]);
 export const paymentMethodEnum = pgEnum("payment_method", ["cash", "mpesa", "mixx", "airtel_money", "halopesa", "bank_transfer"]);
 export const saleStatusEnum = pgEnum("sale_status", ["completed", "partial", "credit", "void"]);
-export const movementTypeEnum = pgEnum("movement_type", ["purchase", "sale", "adjustment_in", "adjustment_out", "damage", "expiry", "loss", "exchange_in", "exchange_out", "void_sale"]);
+export const movementTypeEnum = pgEnum("movement_type", ["purchase", "sale", "adjustment_in", "adjustment_out", "damage", "expiry", "loss", "exchange_in", "exchange_out", "void_sale", "transfer_in", "transfer_out"]);
 export const notificationTypeEnum = pgEnum("notification_type", ["low_stock", "expiry", "expired", "overdue_debt", "cash_discrepancy", "discount", "stock_adjustment", "security", "system"]);
 
 export const users = pgTable("users", {
@@ -30,6 +30,7 @@ export const users = pgTable("users", {
   passwordHash: text("password_hash").notNull(),
   displayName: varchar("display_name", { length: 120 }).notNull(),
   role: roleEnum("role").notNull(),
+  defaultStoreId: uuid("default_store_id"),
   language: varchar("language", { length: 2 }).notNull().default("en"),
   active: boolean("active").notNull().default(true),
   forcePasswordChange: boolean("force_password_change").notNull().default(false),
@@ -143,6 +144,7 @@ export const purchases = pgTable("purchases", {
   id: uuid("id").defaultRandom().primaryKey(),
   reference: varchar("reference", { length: 40 }).notNull(),
   supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "set null" }),
+  storeId: uuid("store_id"),
   invoiceNumber: varchar("invoice_number", { length: 100 }),
   purchasedAt: timestamp("purchased_at", { withTimezone: true }).notNull().defaultNow(),
   subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),
@@ -187,6 +189,8 @@ export const batches = pgTable("batches", {
 export const sales = pgTable("sales", {
   id: uuid("id").defaultRandom().primaryKey(),
   receiptNumber: varchar("receipt_number", { length: 40 }).notNull(),
+  saleDate: date("sale_date").notNull().default(sql`CURRENT_DATE`),
+  storeId: uuid("store_id"),
   customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
   saleType: varchar("sale_type", { length: 16 }).notNull().default("retail"),
   subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),
@@ -258,10 +262,58 @@ export const debtTransactions = pgTable("debt_transactions", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const branches = pgTable("branches", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: varchar("name", { length: 120 }).notNull(),
+  location: text("location"),
+  phone: varchar("phone", { length: 32 }),
+  active: boolean("active").notNull().default(true),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ nameUq: uniqueIndex("branches_name_uq").on(t.name) }));
+
+export const stores = pgTable("stores", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  branchId: uuid("branch_id").references(() => branches.id, { onDelete: "cascade" }),
+  name: varchar("name", { length: 120 }).notNull(),
+  storeType: varchar("store_type", { length: 16 }).notNull().default("branch"),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ branchIdx: index("stores_branch_idx").on(t.branchId), nameUq: uniqueIndex("stores_name_uq").on(t.name), oneMainStoreUq: uniqueIndex("stores_one_main_uq").on(t.storeType).where(sql`${t.storeType} = 'main'`) }));
+
+export const storeStock = pgTable("store_stock", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+  batchId: uuid("batch_id").notNull().references(() => batches.id, { onDelete: "cascade" }),
+  quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull().default("0"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ batchStoreUq: uniqueIndex("store_stock_batch_store_uq").on(t.batchId, t.storeId), storeIdx: index("store_stock_store_idx").on(t.storeId) }));
+
+export const stockTransfers = pgTable("stock_transfers", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  reference: varchar("reference", { length: 40 }).notNull(),
+  fromStoreId: uuid("from_store_id").notNull().references(() => stores.id),
+  toStoreId: uuid("to_store_id").notNull().references(() => stores.id),
+  reason: text("reason"),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ referenceUq: uniqueIndex("stock_transfers_reference_uq").on(t.reference), createdIdx: index("stock_transfers_created_idx").on(t.createdAt) }));
+
+export const stockTransferItems = pgTable("stock_transfer_items", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  transferId: uuid("transfer_id").notNull().references(() => stockTransfers.id, { onDelete: "cascade" }),
+  batchId: uuid("batch_id").notNull().references(() => batches.id),
+  productId: uuid("product_id").notNull().references(() => products.id),
+  quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull(),
+});
+
 export const stockMovements = pgTable("stock_movements", {
   id: uuid("id").defaultRandom().primaryKey(),
   productId: uuid("product_id").notNull().references(() => products.id),
   batchId: uuid("batch_id").references(() => batches.id),
+  storeId: uuid("store_id").references(() => stores.id),
+  fromStoreId: uuid("from_store_id").references(() => stores.id),
+  toStoreId: uuid("to_store_id").references(() => stores.id),
   movementType: movementTypeEnum("movement_type").notNull(),
   quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull(),
   referenceType: varchar("reference_type", { length: 40 }),
@@ -313,6 +365,24 @@ export const quarantinedStock = pgTable("quarantined_stock", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const discountApprovalRequests = pgTable("discount_approval_requests", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  cashierId: uuid("cashier_id").notNull().references(() => users.id),
+  approverId: uuid("approver_id").references(() => users.id),
+  storeId: uuid("store_id"),
+  status: varchar("status", { length: 16 }).notNull().default("pending"),
+  subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),
+  discount: numeric("discount", { precision: 14, scale: 2 }).notNull(),
+  reason: text("reason").notNull(),
+  fingerprint: varchar("fingerprint", { length: 64 }).notNull(),
+  orderSummary: jsonb("order_summary").notNull(),
+  salePayload: jsonb("sale_payload").notNull(),
+  decisionNote: text("decision_note"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ cashierIdx: index("discount_approval_cashier_created_idx").on(t.cashierId, t.createdAt), statusIdx: index("discount_approval_status_created_idx").on(t.status, t.createdAt) }));
+
 export const notifications = pgTable("notifications", {
   id: uuid("id").defaultRandom().primaryKey(),
   type: notificationTypeEnum("type").notNull(),
@@ -320,6 +390,7 @@ export const notifications = pgTable("notifications", {
   message: text("message").notNull(),
   recordType: varchar("record_type", { length: 40 }),
   recordId: uuid("record_id"),
+  recipientUserId: uuid("recipient_user_id").references(() => users.id, { onDelete: "cascade" }),
   readAt: timestamp("read_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

@@ -1,4 +1,4 @@
-import { desc } from "drizzle-orm";
+import { desc, eq, isNull, or } from "drizzle-orm";
 import { Bell, CheckCheck } from "lucide-react";
 import { getDb } from "@/db";
 import { notifications } from "@/db/schema";
@@ -10,7 +10,7 @@ import { dateTime } from "@/lib/format";
 
 export default async function NotificationsPage() {
   const actor = await requireUser();
-  const rows = await getDb().select().from(notifications).orderBy(desc(notifications.createdAt)).limit(200);
+  const rows = await getDb().select().from(notifications).where(or(isNull(notifications.recipientUserId), eq(notifications.recipientUserId, actor.id))).orderBy(desc(notifications.createdAt)).limit(200);
   const canMark = hasPermission(actor.role, "notifications:write") && actor.accessMode === "full";
   return <>
     <PageHeader title="Dashboard notifications" description="Important operational alerts are shown inside the application only. No SMS, email or WhatsApp automation is enabled." action={canMark ? <form action={markAllNotificationsReadAction}><button className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><CheckCheck size={15} /> Mark all read</button></form> : undefined} />

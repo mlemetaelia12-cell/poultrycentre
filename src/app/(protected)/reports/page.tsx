@@ -10,26 +10,28 @@ import Link from "next/link";
 import { calculateProfitMetrics } from "@/lib/finance";
 
 function dayKey(date: Date) { return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Dar_es_Salaam", year: "numeric", month: "2-digit", day: "2-digit" }).format(date); }
-function startOfDay(date: string) { return new Date(`${date}T00:00:00+03:00`); }
 
 export default async function ReportsPage() {
   const db = getDb();
   const today = dayKey(new Date());
-  const monthStart = startOfDay(`${today.slice(0, 7)}-01`);
-  const tomorrow = new Date(startOfDay(today).getTime() + 86400000);
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const monthStartAt = new Date(`${monthStart}T00:00:00.000Z`);
+  const tomorrow = new Date(`${today}T00:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const monthEnd = tomorrow.toISOString().slice(0, 10);
   const deadStockCutoff = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
   const [revenue, exchangeRevenue, collections, cogs, exchangeCogs, expensesMonth, purchasesMonth, expenseRows, collectionRows, purchaseRows, recentSales, stockRows, lastSoldRows] = await Promise.all([
-    db.select({ amount: sql<string>`COALESCE(SUM(${sales.total}), 0)` }).from(sales).where(and(gte(sales.createdAt, monthStart), lt(sales.createdAt, tomorrow), sql`${sales.status} <> 'void'`)),
-    db.select({ amount: sql<string>`COALESCE(SUM(${exchanges.priceDifference}), 0)` }).from(exchanges).where(and(gte(exchanges.createdAt, monthStart), lt(exchanges.createdAt, tomorrow))),
-    db.select({ amount: sql<string>`COALESCE(SUM(${payments.amount}), 0)` }).from(payments).where(and(gte(payments.createdAt, monthStart), lt(payments.createdAt, tomorrow))),
-    db.select({ amount: sql<string>`COALESCE(SUM(${saleItems.baseQuantity} * ${saleItems.unitCost}), 0)` }).from(saleItems).innerJoin(sales, eq(sales.id, saleItems.saleId)).where(and(gte(sales.createdAt, monthStart), lt(sales.createdAt, tomorrow), sql`${sales.status} <> 'void'`)),
-    db.select({ amount: sql<string>`COALESCE(SUM(-1 * ${stockMovements.quantity} * ${batches.unitCost}), 0)` }).from(stockMovements).innerJoin(batches, eq(batches.id, stockMovements.batchId)).where(and(eq(stockMovements.referenceType, "exchange"), eq(stockMovements.movementType, "exchange_out"), gte(stockMovements.createdAt, monthStart), lt(stockMovements.createdAt, tomorrow))),
-    db.select({ amount: sql<string>`COALESCE(SUM(${expenses.amount}), 0)` }).from(expenses).where(and(gte(expenses.spentAt, monthStart), lt(expenses.spentAt, tomorrow))),
-    db.select({ amount: sql<string>`COALESCE(SUM(${purchasePayments.amount}), 0)` }).from(purchasePayments).where(and(gte(purchasePayments.paidAt, monthStart), lt(purchasePayments.paidAt, tomorrow))),
-    db.select({ category: expenses.category, amount: sql<string>`SUM(${expenses.amount})` }).from(expenses).where(and(gte(expenses.spentAt, monthStart), lt(expenses.spentAt, tomorrow))).groupBy(expenses.category).orderBy(desc(sql`SUM(${expenses.amount})`)),
-    db.select({ method: payments.method, amount: sql<string>`SUM(${payments.amount})` }).from(payments).where(and(gte(payments.createdAt, monthStart), lt(payments.createdAt, tomorrow))).groupBy(payments.method),
-    db.select({ method: purchasePayments.method, amount: sql<string>`SUM(${purchasePayments.amount})` }).from(purchasePayments).where(and(gte(purchasePayments.paidAt, monthStart), lt(purchasePayments.paidAt, tomorrow))).groupBy(purchasePayments.method),
-    db.select({ receiptNumber: sales.receiptNumber, total: sales.total, amountPaid: sales.amountPaid, balanceDue: sales.balanceDue, status: sales.status }).from(sales).where(and(gte(sales.createdAt, monthStart), lt(sales.createdAt, tomorrow), sql`${sales.status} <> 'void'`)).orderBy(desc(sales.createdAt)).limit(50),
+    db.select({ amount: sql<string>`COALESCE(SUM(${sales.total}), 0)` }).from(sales).where(and(gte(sales.saleDate, monthStart), lt(sales.saleDate, monthEnd), sql`${sales.status} <> 'void'`)),
+    db.select({ amount: sql<string>`COALESCE(SUM(${exchanges.priceDifference}), 0)` }).from(exchanges).where(and(gte(exchanges.createdAt, monthStartAt), lt(exchanges.createdAt, tomorrow))),
+    db.select({ amount: sql<string>`COALESCE(SUM(${payments.amount}), 0)` }).from(payments).where(and(gte(payments.createdAt, monthStartAt), lt(payments.createdAt, tomorrow))),
+    db.select({ amount: sql<string>`COALESCE(SUM(${saleItems.baseQuantity} * ${saleItems.unitCost}), 0)` }).from(saleItems).innerJoin(sales, eq(sales.id, saleItems.saleId)).where(and(gte(sales.saleDate, monthStart), lt(sales.saleDate, monthEnd), sql`${sales.status} <> 'void'`)),
+    db.select({ amount: sql<string>`COALESCE(SUM(-1 * ${stockMovements.quantity} * ${batches.unitCost}), 0)` }).from(stockMovements).innerJoin(batches, eq(batches.id, stockMovements.batchId)).where(and(eq(stockMovements.referenceType, "exchange"), eq(stockMovements.movementType, "exchange_out"), gte(stockMovements.createdAt, monthStartAt), lt(stockMovements.createdAt, tomorrow))),
+    db.select({ amount: sql<string>`COALESCE(SUM(${expenses.amount}), 0)` }).from(expenses).where(and(gte(expenses.spentAt, monthStartAt), lt(expenses.spentAt, tomorrow))),
+    db.select({ amount: sql<string>`COALESCE(SUM(${purchasePayments.amount}), 0)` }).from(purchasePayments).where(and(gte(purchasePayments.paidAt, monthStartAt), lt(purchasePayments.paidAt, tomorrow))),
+    db.select({ category: expenses.category, amount: sql<string>`SUM(${expenses.amount})` }).from(expenses).where(and(gte(expenses.spentAt, monthStartAt), lt(expenses.spentAt, tomorrow))).groupBy(expenses.category).orderBy(desc(sql`SUM(${expenses.amount})`)),
+    db.select({ method: payments.method, amount: sql<string>`SUM(${payments.amount})` }).from(payments).where(and(gte(payments.createdAt, monthStartAt), lt(payments.createdAt, tomorrow))).groupBy(payments.method),
+    db.select({ method: purchasePayments.method, amount: sql<string>`SUM(${purchasePayments.amount})` }).from(purchasePayments).where(and(gte(purchasePayments.paidAt, monthStartAt), lt(purchasePayments.paidAt, tomorrow))).groupBy(purchasePayments.method),
+    db.select({ receiptNumber: sales.receiptNumber, saleDate: sales.saleDate, total: sales.total, amountPaid: sales.amountPaid, balanceDue: sales.balanceDue, status: sales.status }).from(sales).where(and(gte(sales.saleDate, monthStart), lt(sales.saleDate, monthEnd), sql`${sales.status} <> 'void'`)).orderBy(desc(sales.saleDate)).limit(50),
     db.select({ productId: products.id, name: products.name, sku: products.sku, quantity: sql<string>`COALESCE(SUM(${batches.quantityRemaining}), 0)` }).from(products).innerJoin(batches, eq(batches.productId, products.id)).where(and(eq(products.active, true), sql`${batches.quantityRemaining} > 0`)).groupBy(products.id),
     db.select({ productId: saleItems.productId, lastSoldAt: sql<string>`MAX(${sales.createdAt})` }).from(saleItems).innerJoin(sales, eq(saleItems.saleId, sales.id)).where(sql`${sales.status} <> 'void'`).groupBy(saleItems.productId),
   ]);
