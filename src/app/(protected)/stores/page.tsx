@@ -15,10 +15,11 @@ export default async function StoresPage() {
     db.select().from(branches).where(eq(branches.active, true)).orderBy(branches.name),
     db.select().from(stores).where(eq(stores.active, true)).orderBy(stores.storeType, stores.name),
     db.select({ storeId: storeStock.storeId, quantity: sql<string>`COALESCE(SUM(${storeStock.quantity}), 0)`, productCount: sql<number>`COUNT(DISTINCT ${batches.productId})` })
-      .from(storeStock).innerJoin(batches, eq(batches.id, storeStock.batchId)).where(gt(storeStock.quantity, "0")).groupBy(storeStock.storeId),
+      .from(storeStock).innerJoin(batches, eq(batches.id, storeStock.batchId)).innerJoin(products, eq(products.id, batches.productId))
+      .where(and(gt(storeStock.quantity, "0"), eq(products.active, true))).groupBy(storeStock.storeId),
     db.select({ storeId: storeStock.storeId, batchId: batches.id, product: products.name, sku: products.sku, unit: products.baseUnit, batchNumber: batches.batchNumber, expiryDate: batches.expiryDate, quantity: storeStock.quantity })
       .from(storeStock).innerJoin(batches, eq(batches.id, storeStock.batchId)).innerJoin(products, eq(products.id, batches.productId))
-      .where(gt(storeStock.quantity, "0")).orderBy(products.name, batches.expiryDate).limit(1000),
+      .where(and(gt(storeStock.quantity, "0"), eq(products.active, true))).orderBy(products.name, batches.expiryDate).limit(1000),
     db.select({ transfer: stockTransfers, staff: users.displayName, productName: products.name, unit: products.baseUnit, batchNumber: batches.batchNumber, quantityTotal: sql<string>`COALESCE(SUM(${stockTransferItems.quantity}), 0)` })
       .from(stockTransfers).innerJoin(users, eq(users.id, stockTransfers.createdBy)).leftJoin(stockTransferItems, eq(stockTransferItems.transferId, stockTransfers.id)).leftJoin(products, eq(products.id, stockTransferItems.productId)).leftJoin(batches, eq(batches.id, stockTransferItems.batchId))
       .groupBy(stockTransfers.id, users.displayName, products.name, products.baseUnit, batches.batchNumber).orderBy(desc(stockTransfers.createdAt)).limit(50),
