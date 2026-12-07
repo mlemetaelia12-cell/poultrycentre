@@ -18,13 +18,14 @@ type BatchOption = {
 };
 type TransferAction = (state: ActionState, formData: FormData) => Promise<ActionState>;
 
-export function StoreTransferForm({ stores, batches, action, locale }: {
+export function StoreTransferForm({ stores, batches, action, locale, defaultFromStoreId }: {
   locale: Locale;
+  defaultFromStoreId?: string;
   stores: StoreOption[];
   batches: BatchOption[];
   action: TransferAction;
 }) {
-  const [fromStoreId, setFromStoreId] = useState("");
+  const [fromStoreId, setFromStoreId] = useState(defaultFromStoreId ?? "");
   const availableBatches = batches.filter((batch) => batch.storeId === fromStoreId);
   return (
     <ActionForm action={action} submitLabel={locale === "sw" ? "Rekodi uhamisho wa bidhaa" : "Record stock transfer"} className="mt-4 space-y-3">
