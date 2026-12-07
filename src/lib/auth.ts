@@ -78,8 +78,7 @@ export async function requirePermission(permission: Permission, write = false): 
 export async function enforcePageAccess(pathname: string): Promise<SessionUser> {
   const user = await requireUser();
   if (user.forcePasswordChange && pathname !== "/change-password") redirect("/change-password");
-  const meta = await requestMeta();
-  if ((user.accessMode === "dashboard" || isMobileUserAgent(meta.userAgent)) && pathname !== "/dashboard") redirect("/dashboard");
+  if (user.accessMode === "dashboard" && pathname !== "/dashboard") redirect("/dashboard");
   const { canAccessPath } = await import("./permissions");
   if (!canAccessPath(user.role, pathname)) redirect("/dashboard");
   return user;
