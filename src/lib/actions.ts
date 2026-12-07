@@ -61,7 +61,8 @@ export async function loginAction(_previous: ActionState, formData: FormData): P
 
   const mobile = isMobileUserAgent(meta.userAgent);
   if (mobile && account.role !== "owner") return { error: "Staff accounts can only sign in from the shop desktop or laptop." };
-  const accessMode = mobile ? "dashboard" : "full";
+  // The owner gets the full role-checked workspace on mobile; staff mobile access stays restricted.
+  const accessMode = "full" as const;
   await createSession(account.id, accessMode, meta.userAgent, meta.ip);
   await db.update(users).set({ lastLoginAt: new Date(), updatedAt: new Date() }).where(eq(users.id, account.id));
   await db.insert(auditLogs).values({ actorId: account.id, action: "auth.login", entityType: "session", details: { accessMode, userAgent: meta.userAgent.slice(0, 300) }, ipHash: sha256(meta.ip) });
@@ -73,6 +74,23 @@ export async function logoutAction() {
   if (token) await getDb().delete(sessions).where(eq(sessions.tokenHash, sha256(token)));
   (await cookies()).delete(SESSION_COOKIE);
   redirect("/login");
+}
+
+
+export async function switchActiveStoreAction(formData: FormData): Promise<void> {
+  const actor = await requireUser();
+  if (actor.forcePasswordChange) redirect("/change-password");
+  const storeId = safeText(formData.get("storeId"), 36);
+  if (!uuidSchema.safeParse(storeId).success) throw new Error("Choose a valid store.");
+  if (actor.role !== "owner" && actor.role !== "manager" && storeId !== actor.defaultStoreId) {
+    throw new Error("You can only use your assigned store.");
+  }
+  const [store] = await getDb().select({ id: stores.id }).from(stores).where(and(eq(stores.id, storeId), eq(stores.active, true))).limit(1);
+  if (!store) throw new Error("This store is inactive or unavailable.");
+  (await cookies()).set("pc_active_store", storeId, {
+    httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 365,
+  });
+  revalidatePath("/", "layout");
 }
 
 export async function setLanguageAction(formData: FormData) {
@@ -199,9 +217,10 @@ export async function receivePurchaseAction(_previous: ActionState, formData: Fo
   if (supplierId && !uuidSchema.safeParse(supplierId).success) return { error: "Select a valid supplier." };
   for (const line of lines) if (line.expiryDate < todayDateTz()) return { error: "Expired stock cannot be received as sellable inventory." };
   const db = getDb();
-  const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
-  const receivingStoreId = requestedStoreId || defaultStore?.id || "";
+  const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.storeType, "main"), eq(stores.active, true))).limit(1);
+  const receivingStoreId = defaultStore?.id || "";
   if (!uuidSchema.safeParse(receivingStoreId).success) return { error: "Main Store is not configured. Run the store migration first." };
+  if (requestedStoreId && requestedStoreId !== receivingStoreId) return { error: "New supplier stock must first be received into Main Store / Warehouse. Transfer it to another store after receiving." };
   const [receivingStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, receivingStoreId), eq(stores.active, true))).limit(1);
   if (!receivingStore) return { error: "The selected receiving store is inactive or unavailable." };
   if (actor.role === "stock_attendant" && actor.defaultStoreId && receivingStoreId !== actor.defaultStoreId) return { error: "You can only receive stock into your assigned store." };
@@ -439,7 +458,10 @@ export async function createSaleAction(_previous: ActionState, formData: FormDat
   const notes = safeText(formData.get("notes"), 1000);
   const db = getDb();
   const [defaultStore] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeType, "main")).limit(1);
-  const sellingStoreId = requestedStoreId || defaultStore?.id || "";
+  const chosenWorkspaceId = (await cookies()).get("pc_active_store")?.value;
+  const sellingStoreId = (actor.role === "owner" || actor.role === "manager") && chosenWorkspaceId
+    ? chosenWorkspaceId
+    : requestedStoreId || actor.defaultStoreId || defaultStore?.id || "";
   if (!uuidSchema.safeParse(sellingStoreId).success) return { error: "Main Store is not configured. Apply the store migration first." };
   if (actor.role === "cashier" && sellingStoreId !== (actor.defaultStoreId ?? defaultStore?.id)) return { error: "You can only sell from your assigned store." };
   const [sellingStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, sellingStoreId), eq(stores.active, true))).limit(1);
@@ -727,9 +749,9 @@ export async function recordDebtPaymentAction(_previous: ActionState, formData: 
         return { duplicate: true as const, entityId: prior.entityId };
       }
       const rows = await tx.select().from(sales).where(and(eq(sales.customerId, parsed.data.customerId), gt(sales.balanceDue, "0"), inArray(sales.status, ["partial", "credit"]))).orderBy(asc(sales.createdAt)).for("update");
-      const creditRows = await tx.select({ value: sql<string>`COALESCE(SUM(CASE WHEN ${debtTransactions.transactionType} = 'debit' THEN ${debtTransactions.amount} WHEN ${debtTransactions.transactionType} = 'credit' THEN -${debtTransactions.amount} ELSE 0 END), 0)` }).from(debtTransactions).where(eq(debtTransactions.customerId, parsed.data.customerId));
-      const outstandingCents = toCents(Number(creditRows[0]?.value ?? 0));
-      if (repaymentCents > outstandingCents) throw new Error("Repayment cannot be greater than the customer's outstanding balance.");
+      const outstandingCents = rows.reduce((sum, sale) => sum + toCents(Number(sale.balanceDue)), 0);
+      if (outstandingCents <= 0) throw new Error("No unpaid sales were found for this customer. Refresh the debt list and try again.");
+      if (repaymentCents > outstandingCents) throw new Error("Repayment cannot be greater than the customer's outstanding invoices.");
       let remainingCents = repaymentCents;
       const allocations: Array<{ saleId: string; amount: string }> = [];
       for (const sale of rows) {
@@ -763,9 +785,19 @@ export async function createExpenseAction(_previous: ActionState, formData: Form
     category: formData.get("category"), description: formData.get("description"), amount: formData.get("amount"), method: formData.get("method"), reference: safeText(formData.get("reference"), 120),
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check expense details." };
+  const requestedStoreId = safeText(formData.get("storeId"), 36);
+  if (requestedStoreId && !uuidSchema.safeParse(requestedStoreId).success) return { error: "Choose a valid store for this expense." };
   const db = getDb();
+  const [mainStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.storeType, "main"), eq(stores.active, true))).limit(1);
+  const storeId = requestedStoreId || actor.defaultStoreId || mainStore?.id || "";
+  if (!uuidSchema.safeParse(storeId).success) return { error: "No active store is configured for this expense." };
+  const [activeStore] = await db.select({ id: stores.id }).from(stores).where(and(eq(stores.id, storeId), eq(stores.active, true))).limit(1);
+  if (!activeStore) return { error: "The selected store is inactive or unavailable." };
+  if (actor.role === "cashier" || actor.role === "stock_attendant") {
+    if (actor.defaultStoreId && storeId !== actor.defaultStoreId) return { error: "You can only record expenses for your assigned store." };
+  }
   const meta = await requestMeta();
-  const fingerprint = sha256(JSON.stringify({ actorId: actor.id, ...parsed.data }));
+  const fingerprint = sha256(JSON.stringify({ actorId: actor.id, storeId, ...parsed.data }));
   try {
     const operation = await db.transaction(async (tx) => {
       const [claim] = await tx.insert(operationRequests).values({ actorId: actor.id, scope: "expense.create", idempotencyKey, fingerprint }).onConflictDoNothing().returning({ id: operationRequests.id });
@@ -775,8 +807,8 @@ export async function createExpenseAction(_previous: ActionState, formData: Form
         if (!prior.entityId) throw new Error("This expense is already being processed. Check expense history before retrying.");
         return { duplicate: true as const, entityId: prior.entityId };
       }
-      const [row] = await tx.insert(expenses).values({ ...parsed.data, amount: (toCents(parsed.data.amount) / 100).toFixed(2), reference: parsed.data.reference || null, createdBy: actor.id }).returning({ id: expenses.id });
-      await tx.insert(auditLogs).values({ actorId: actor.id, action: "expense.create", entityType: "expense", entityId: row.id, details: { amount: parsed.data.amount, category: parsed.data.category }, ipHash: sha256(meta.ip) });
+      const [row] = await tx.insert(expenses).values({ ...parsed.data, storeId, amount: (toCents(parsed.data.amount) / 100).toFixed(2), reference: parsed.data.reference || null, createdBy: actor.id }).returning({ id: expenses.id });
+      await tx.insert(auditLogs).values({ actorId: actor.id, action: "expense.create", entityType: "expense", entityId: row.id, details: { amount: parsed.data.amount, category: parsed.data.category, storeId }, ipHash: sha256(meta.ip) });
       await tx.update(operationRequests).set({ entityType: "expense", entityId: row.id }).where(eq(operationRequests.id, claim.id));
       return { duplicate: false as const, entityId: row.id };
     });

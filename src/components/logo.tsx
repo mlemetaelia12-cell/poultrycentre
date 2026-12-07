@@ -3,8 +3,8 @@ import Link from "next/link";
 
 export function Mark({ compact = false }: { compact?: boolean }) {
   return (
-    <span className={`relative inline-flex shrink-0 overflow-hidden rounded-2xl bg-white ${compact ? "h-10 w-10" : "h-[76px] w-[76px]"}`}>
-      <Image src="/poultry-centre-logo.webp" alt="Poultry Centre livestock logo" fill sizes={compact ? "40px" : "76px"} priority className="object-contain" />
+    <span className={`relative inline-flex shrink-0 overflow-hidden rounded-2xl bg-white ${compact ? "h-10 w-10" : "h-[84px] w-[84px]"}`}>
+      <Image src="/poultry-centre-logo.webp" alt="Poultry Centre livestock logo" fill sizes={compact ? "40px" : "76px"} priority className="object-contain scale-[1.22]" />
     </span>
   );
 }

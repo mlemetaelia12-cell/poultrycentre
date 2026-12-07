@@ -16,7 +16,7 @@ export default async function LoginPage() {
         <section className="rounded-[28px] border border-white bg-white p-7 shadow-[0_24px_80px_rgba(20,83,45,.12)] sm:p-9">
           <div className="mb-7"><p className="text-xs font-bold uppercase tracking-[.15em] text-forest-600">{locale === "sw" ? "INGIA KWA USALAMA" : "SECURE BUSINESS ACCESS"}</p><h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900">{locale === "sw" ? "Karibu tena" : "Welcome back"}</h1><p className="mt-2 text-sm leading-6 text-slate-500">{locale === "sw" ? "Tumia akaunti uliyopewa na mmiliki wa biashara. Kujisajili mwenyewe hakuruhusiwi." : "Sign in with the account provided by your business owner. Public registration is disabled."}</p></div>
           <LoginForm action={loginAction} locale={locale} />
-          <div className="mt-6 rounded-xl bg-forest-50 px-4 py-3 text-xs leading-5 text-forest-800"><strong>{locale === "sw" ? "Mmiliki akitumia simu:" : "Owner on mobile:"}</strong> {locale === "sw" ? "ataona dashboard tu bila uwezo wa kuhariri. Tumia computer kusimamia duka." : "sign-in opens a read-only dashboard. Use your desktop or laptop for management tasks."}</div>
+          <div className="mt-6 rounded-xl bg-forest-50 px-4 py-3 text-xs leading-5 text-forest-800"><strong>{locale === "sw" ? "Mmiliki akitumia simu:" : "Owner on mobile:"}</strong> {locale === "sw" ? "ataweza kusimamia duka kwa mwonekano maalumu wa simu." : "sign-in opens the full owner workspace with a mobile-friendly layout. Staff accounts must use the shop desktop or laptop."}</div>
         </section>
         <p className="mt-6 text-center text-[11px] text-slate-400">POULTRY CENTRE · Built by Brell</p>
       </div>

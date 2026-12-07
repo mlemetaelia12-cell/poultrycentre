@@ -11,7 +11,7 @@ export type Permission =
 const rolePermissions: Record<Role, Permission[]> = {
   owner: ["dashboard:read", "products:read", "products:write", "inventory:read", "inventory:write", "sales:read", "sales:write", "purchases:read", "purchases:write", "customers:read", "customers:write", "debts:read", "debts:write", "expenses:read", "expenses:write", "reports:read", "staff:read", "staff:write", "notifications:read", "notifications:write", "audit:read", "settings:read", "settings:write", "receipts:read", "shifts:write"],
   manager: ["dashboard:read", "products:read", "products:write", "inventory:read", "inventory:write", "sales:read", "sales:write", "purchases:read", "purchases:write", "customers:read", "customers:write", "debts:read", "debts:write", "expenses:read", "expenses:write", "reports:read", "staff:read", "notifications:read", "notifications:write", "receipts:read", "shifts:write"],
-  cashier: ["dashboard:read", "sales:read", "sales:write", "customers:read", "customers:write", "debts:read", "debts:write", "notifications:read", "receipts:read", "shifts:write"],
+  cashier: ["dashboard:read", "sales:read", "sales:write", "customers:read", "customers:write", "debts:read", "debts:write", "expenses:read", "expenses:write", "notifications:read", "receipts:read", "shifts:write"],
   stock_attendant: ["dashboard:read", "products:read", "inventory:read", "inventory:write", "purchases:read", "purchases:write", "notifications:read"],
 };
 

@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/page-header";
 import { requirePermission } from "@/lib/auth";
 import { dateTime, money, todayDateTz } from "@/lib/format";
 import { getLocale, t } from "@/i18n/server";
+import { getStoreWorkspace } from "@/lib/store-workspace";
 
 const PAGE_SIZE = 25;
 const isDate = (value: string | undefined): value is string => Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00Z`).getTime()) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value);
@@ -14,6 +15,7 @@ const isDate = (value: string | undefined): value is string => Boolean(value && 
 export default async function SalesHistoryPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string; q?: string; page?: string }> }) {
   const actor = await requirePermission("sales:read");
   const locale = await getLocale();
+  const { activeStore } = await getStoreWorkspace(actor);
   const params = await searchParams;
   const today = todayDateTz();
   const from = isDate(params.from) ? params.from : params.from === "" ? "" : today;
@@ -28,6 +30,7 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
   const filters: SQL[] = [];
   if (from) filters.push(gte(sales.saleDate, from));
   if (to) { const exclusiveTo = new Date(`${to}T00:00:00Z`); exclusiveTo.setUTCDate(exclusiveTo.getUTCDate() + 1); filters.push(lt(sales.saleDate, exclusiveTo.toISOString().slice(0, 10))); }
+  filters.push(eq(sales.storeId, activeStore?.id ?? ""));
   if (actor.role === "cashier") filters.push(eq(sales.createdBy, actor.id));
   if (query) filters.push(or(
     ilike(sales.receiptNumber, `%${query}%`),
@@ -61,7 +64,7 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
   };
 
   return <>
-    <PageHeader title={t(locale, "salesHistory")} description={t(locale, "reviewSales")} action={<div className="flex flex-wrap gap-2">{(actor.role === "owner" || actor.role === "manager") && <Link href="/daily-report" className="rounded-xl bg-forest-700 px-4 py-2.5 text-xs font-semibold text-white">{t(locale, "printDailyReport")}</Link>}<Link href="/sales" className="rounded-xl border border-forest-200 bg-white px-4 py-2.5 text-xs font-semibold text-forest-700 hover:bg-forest-50">{t(locale, "backToPos")}</Link></div>} />
+    <PageHeader title={t(locale, "salesHistory")} description={`${activeStore?.name ?? "Store"} · ${t(locale, "reviewSales")}`} action={<div className="flex flex-wrap gap-2">{(actor.role === "owner" || actor.role === "manager") && <Link href="/daily-report" className="rounded-xl bg-forest-700 px-4 py-2.5 text-xs font-semibold text-white">{t(locale, "printDailyReport")}</Link>}<Link href="/sales" className="rounded-xl border border-forest-200 bg-white px-4 py-2.5 text-xs font-semibold text-forest-700 hover:bg-forest-50">{t(locale, "backToPos")}</Link></div>} />
     
 <form method="get" className="card mb-5 grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_2fr_auto] xl:items-end">
   <div>
@@ -128,10 +131,10 @@ export default async function SalesHistoryPage({ searchParams }: { searchParams:
             <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="break-all text-sm font-extrabold text-slate-800">{sale.receiptNumber}</p><span className={`badge ${sale.status === "completed" ? "badge-green" : sale.status === "void" ? "badge-red" : "badge-amber"}`}>{sale.status}</span></div><p className="mt-1 text-xs text-slate-500">{dateTime(sale.createdAt)} · {sale.saleDate} · {storeName ?? "Main Store"} · {customer ?? "Walk-in customer"} · {cashier}</p></div>
             <Link href={`/receipts/${sale.id}`} className="inline-flex min-h-9 items-center rounded-lg border border-forest-200 px-3 text-xs font-semibold text-forest-700 hover:bg-forest-50">{t(locale, "viewSaleDetails")}</Link>
           </div>
-          <div className="mt-4 border-t border-slate-100 pt-3">
-            <p className="mb-2 text-[10px] font-bold uppercase tracking-wide text-slate-400">{t(locale, "productsSold")} ({items.length})</p>
+          <details className="mt-3 border-t border-slate-100 pt-3">
+            <summary className="cursor-pointer text-[10px] font-bold uppercase tracking-wide text-forest-700">{t(locale, "productsSold")} ({items.length}) · {locale === "sw" ? "Fungua maelezo ya bidhaa" : "View item details"}</summary>
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{items.map((item, index) => <div key={`${sale.id}-${index}`} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2"><div className="min-w-0"><p className="break-words text-xs font-semibold text-slate-700">{item.name}</p><p className="mt-0.5 text-[10px] text-slate-500">{item.quantity} {item.unitName} × {money(item.unitPrice)}{Number(item.discountAmount) > 0 ? ` · ${locale === "sw" ? "Punguzo" : "Discount"}: ${money(item.discountAmount)}` : ""}</p></div><span className="shrink-0 text-xs font-bold tabular-nums text-slate-800">{money(item.lineTotal)}</span></div>)}</div>
-          </div>
+          </details>
           <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-5"><div><p className="text-[10px] text-slate-500">{t(locale, "saleTotal")}</p><p className="mt-1 text-sm font-extrabold text-slate-800">{money(sale.total)}</p></div><div><p className="text-[10px] text-slate-500">{t(locale, "amountPaid")}</p><p className="mt-1 text-sm font-semibold text-slate-700">{money(sale.amountPaid)}</p></div><div><p className="text-[10px] text-slate-500">{t(locale, "outstanding")}</p><p className={`mt-1 text-sm font-semibold ${Number(sale.balanceDue) > 0 ? "text-amber-700" : "text-slate-700"}`}>{money(sale.balanceDue)}</p></div><div><p className="text-[10px] text-slate-500">{t(locale, "saleType")}</p><p className="mt-1 text-sm font-semibold capitalize text-slate-700">{sale.saleType}</p></div><div><p className="text-[10px] text-slate-500">{locale === "sw" ? "Njia ya malipo" : "Payment method"}</p><p className="mt-1 text-sm font-semibold capitalize text-slate-700">{methodsBySale.get(sale.id)?.join(", ") || "—"}</p></div></div>
         </article>;
       })}
