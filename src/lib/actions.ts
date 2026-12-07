@@ -77,21 +77,20 @@ export async function logoutAction() {
 }
 
 
-export async function switchActiveStoreAction(formData: FormData): Promise<{ error?: string; success?: string }> {
+export async function switchActiveStoreAction(formData: FormData): Promise<void> {
   const actor = await requireUser();
   if (actor.forcePasswordChange) redirect("/change-password");
   const storeId = safeText(formData.get("storeId"), 36);
-  if (!uuidSchema.safeParse(storeId).success) return { error: "Choose a valid store." };
+  if (!uuidSchema.safeParse(storeId).success) throw new Error("Choose a valid store.");
   if (actor.role !== "owner" && actor.role !== "manager" && storeId !== actor.defaultStoreId) {
-    return { error: "You can only use your assigned store." };
+    throw new Error("You can only use your assigned store.");
   }
   const [store] = await getDb().select({ id: stores.id }).from(stores).where(and(eq(stores.id, storeId), eq(stores.active, true))).limit(1);
-  if (!store) return { error: "This store is inactive or unavailable." };
+  if (!store) throw new Error("This store is inactive or unavailable.");
   (await cookies()).set("pc_active_store", storeId, {
     httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 365,
   });
   revalidatePath("/", "layout");
-  return { success: "Store workspace changed." };
 }
 
 export async function setLanguageAction(formData: FormData) {
