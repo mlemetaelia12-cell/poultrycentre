@@ -45,10 +45,10 @@ export function StoreTransferForm({ stores, batches, action, locale }: {
       <div>
         <label className="field-label">{locale === "sw" ? "Batch ya bidhaa" : "Product batch"}</label>
         <select name="batchId" required className="field" defaultValue="" disabled={!fromStoreId || availableBatches.length === 0}>
-          <option value="">{!fromStoreId ? locale === "sw" ? (availableBatches.length ? "Chagua batch inayopatikana" : "Hakuna bidhaa kwenye stoo hii") : (availableBatches.length ? "Select available batch" : "No available stock in this store")}</option>
+          <option value="">{!fromStoreId ? (locale === "sw" ? "Chagua stoo ya mwanzo kwanza" : "Select the source store first") : availableBatches.length ? (locale === "sw" ? "Chagua batch inayopatikana" : "Select available batch") : (locale === "sw" ? "Hakuna bidhaa kwenye stoo hii" : "No available stock in this store")}</option>
           {availableBatches.map((batch) => (
             <option key={batch.batchId} value={batch.batchId}>
-              {batch.product} · {batch.sku} · {batch.batchNumber} · Exp {batch.expiryDate} · Available: {Number(batch.quantity).toLocaleString()} {batch.unit}
+              {batch.product} · {batch.sku} · {batch.batchNumber} · {locale === "sw" ? "Mwisho wa matumizi" : "Exp"} {batch.expiryDate} · {locale === "sw" ? "Iliyopo" : "Available"}: {Number(batch.quantity).toLocaleString()} {batch.unit}
             </option>
           ))}
         </select>
