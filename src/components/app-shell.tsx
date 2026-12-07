@@ -34,7 +34,7 @@ export async function AppShell({ user, children }: { user: SessionUser; children
   return (
     <div className="min-h-screen bg-canvas lg:flex">
       <Sidebar role={user.role} displayName={user.displayName} dashboardOnly={dashboardOnly} />
-      <NotificationRefresh initialCount={unreadCount} enabled={user.role === "owner" || user.role === "cashier"} />
+      <NotificationRefresh initialCount={unreadCount} enabled={user.accessMode === "full"} />
       {user.role === "owner" && <DiscountApprovalPopup requests={pendingDiscounts} locale={locale} />}
     <FirstRunGuide userId={user.id} language={locale} />
       <div className="min-w-0 flex-1">
