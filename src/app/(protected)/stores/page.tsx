@@ -3,6 +3,7 @@ import { getDb } from "@/db";
 import { branches, stores, storeStock, batches, products, stockTransfers, users, stockTransferItems } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { createBranchAction, createShopStoreAction, transferStockAction } from "@/lib/actions";
+import { StoreTransferForm } from "@/components/store-transfer-form";
 import { PageHeader } from "@/components/page-header";
 
 export default async function StoresPage() {
@@ -48,14 +49,20 @@ export default async function StoresPage() {
       </section>}
       {canManage && <section className="card p-4 sm:p-5">
         <h2 className="section-title">Transfer stock between stores</h2><p className="section-subtitle">Choose the exact batch and quantity. The transfer updates both store balances and records who moved it.</p>
-        <form action={transferStockAction} className="mt-4 space-y-3">
-          <div><label className="field-label">From store</label><select name="fromStoreId" required className="field"><option value="">Select source store</option>{storeRows.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select></div>
-          <div><label className="field-label">To store</label><select name="toStoreId" required className="field"><option value="">Select destination store</option>{storeRows.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select></div>
-          <div><label className="field-label">Product batch</label><select name="batchId" required className="field"><option value="">Select batch</option>{batchRows.map((batch) => <option key={batch.batchId + batch.storeId} value={batch.batchId}>{batch.product} · {batch.sku} · {batch.batchNumber} · Exp {batch.expiryDate} · {Number(batch.quantity).toLocaleString()} {batch.unit} at {storeMap.get(batch.storeId)}</option>)}</select></div>
-          <div><label className="field-label">Quantity to transfer</label><input name="quantity" type="number" min="0.001" step="0.001" required className="field" placeholder="0.000"/></div>
-          <div><label className="field-label">Reason (optional)</label><input name="reason" maxLength={500} className="field" placeholder="Restocking branch / shop"/></div>
-          <button className="min-h-11 rounded-xl bg-forest-700 px-4 py-2 text-xs font-bold text-white">Record stock transfer</button>
-        </form>
+        <StoreTransferForm
+          stores={storeRows.map((store) => ({ id: store.id, name: store.name }))}
+          batches={batchRows.map((batch) => ({
+            storeId: batch.storeId,
+            batchId: batch.batchId,
+            product: batch.product,
+            sku: batch.sku,
+            unit: batch.unit,
+            batchNumber: batch.batchNumber,
+            expiryDate: batch.expiryDate,
+            quantity: batch.quantity,
+          }))}
+          action={transferStockAction}
+        /> </form>
       </section>}
     </div>
     <section className="card mt-5 overflow-hidden">
